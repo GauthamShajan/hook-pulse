@@ -2,6 +2,24 @@ import { app, shell, BrowserWindow, ipcMain } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
+import { IPC_INVOKE } from '../shared/ipc-channels';
+import type { WorkerStatus } from '../shared/types';
+
+function registerStubIpcHandlers(): void {
+  ipcMain.handle(IPC_INVOKE.WORKER_GET_STATUS, (): WorkerStatus => {
+    return {
+      status: 'STARTING',
+      proxyPort: 4040,
+      wsPort: 4041,
+      uptimeMs: Math.floor(process.uptime() * 1000),
+      storedEventCount: 0,
+      maxRetentionEvents: 50_000,
+      pendingReplayCount: 0,
+      isForwardingPaused: false,
+      dbSizeBytes: 0,
+    };
+  });
+}
 
 function createWindow(): void {
   // Create the browser window.
@@ -50,6 +68,8 @@ app.whenReady().then(() => {
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
   })
+
+  registerStubIpcHandlers();
 
   // IPC test
   ipcMain.on('ping', () => console.log('pong'))
