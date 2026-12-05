@@ -4,6 +4,7 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { IPC_INVOKE } from '../shared/ipc-channels';
 import type { WorkerStatus } from '../shared/types';
+import { WorkerManager } from './worker-manager';
 
 function registerStubIpcHandlers(): void {
   ipcMain.handle(IPC_INVOKE.WORKER_GET_STATUS, (): WorkerStatus => {
@@ -69,7 +70,7 @@ app.whenReady().then(() => {
     optimizer.watchWindowShortcuts(window)
   })
 
-  registerStubIpcHandlers();
+  // registerStubIpcHandlers();
 
   // IPC test
   ipcMain.on('ping', () => console.log('pong'))
