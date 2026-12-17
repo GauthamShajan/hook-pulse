@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
+import fs from 'node:fs';
 import { app, BrowserWindow, ipcMain, utilityProcess, type UtilityProcess } from 'electron';
 import { IPC_INVOKE, IPC_PUSH, type IpcContract } from '../shared/ipc-channels';
 import type { WorkerStatus } from '../shared/types';
@@ -29,7 +30,9 @@ export class WorkerManager {
   public start(): void {
     if (this.child) return;
 
-    const workerPath = path.join(__dirname, 'worker.js');
+    const workerMjs = path.join(__dirname, 'worker.mjs');
+    const workerJs = path.join(__dirname, 'worker.js');
+    const workerPath = fs.existsSync(workerMjs) ? workerMjs : workerJs;
     const dbPath = path.join(app.getPath('userData'), 'hookpulse.db');
     const migrationsFolder = app.isPackaged
       ? path.join(process.resourcesPath, 'drizzle')

@@ -176,10 +176,11 @@ export interface WorkerStatus {
 
 export interface StreamStats {
   storedCount: number;
-  pendingReplays: number;
+  avgLatencyMs: number;
+  // pendingReplays: number;
   /** Rolling 60-second ingestion rate */
   eventsPerMin: number;
-  truncatedCount: number;
+  // truncatedCount: number;
 }
 
 /**
