@@ -1,16 +1,13 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { URL } from 'node:url';
-import type { EventSummary } from '../shared/types';
-import type { HookpulseDb } from './db/client';
-import { capturedEvents, eventPayloads } from './db/schema';
+import type { BatchWriter } from './batch-writer';
 
 const MAX_BODY_BYTES = 512 * 1024; // 512 KB storage ceiling
 
 export interface HttpSinkOptions {
   port: number;
   host?: string;
-  db: HookpulseDb;
-  onEventCaptured?: (event: EventSummary) => void;
+  batchWriter: BatchWriter;
 }
 
 function normalizeHeaders(rawHeaders: http.IncomingHttpHeaders): Record<string, string> {
@@ -116,41 +113,7 @@ export function createHttpSink(options: HttpSinkOptions): Promise<{
       const externalId = extractExternalId(headers);
       const sourceIp = req.socket.remoteAddress ?? null;
 
-      // Day 2 direct transactional insert (replaced by 100ms BatchWriter on Day 3)
-      const inserted = options.db.transaction((tx) => {
-        const [row] = tx
-          .insert(capturedEvents)
-          .values({
-            receivedAt,
-            method,
-            path: pathWithQuery,
-            statusCode: responseStatus,
-            latencyMs,
-            bodySizeBytes,
-            isTruncated,
-            externalId,
-            sourceIp,
-          })
-          .returning({ id: capturedEvents.id })
-          .all();
-
-        tx.insert(eventPayloads)
-          .values({
-            eventId: row.id,
-            headersJson: JSON.stringify(headers),
-            queryParamsJson: JSON.stringify(queryParams),
-            rawBody,
-            responseHeadersJson: JSON.stringify(responseHeaders),
-            responseBody: responsePayload,
-            contentType: headers['content-type'] ?? null,
-          })
-          .run();
-
-        return row;
-      });
-
-      options.onEventCaptured?.({
-        id: inserted.id,
+      options.batchWriter.enqueue({
         receivedAt,
         method,
         path: pathWithQuery,
@@ -160,6 +123,12 @@ export function createHttpSink(options: HttpSinkOptions): Promise<{
         isTruncated,
         externalId,
         sourceIp,
+        headersJson: JSON.stringify(headers),
+        queryParamsJson: JSON.stringify(queryParams),
+        rawBody,
+        responseHeadersJson: JSON.stringify(responseHeaders),
+        responseBody: responsePayload,
+        contentType: headers['content-type'] ?? null,
       });
     } catch (err) {
       if (!res.headersSent) {

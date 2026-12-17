@@ -15,12 +15,17 @@ import type {
 import { createDbClient, type DbHandle } from './db/client';
 import { capturedEvents, eventPayloads, replayQueue } from './db/schema';
 import { createHttpSink } from './http-sink';
+import { BatchWriter } from './batch-writer';
+import { WsBroadcaster } from './ws-broadcaster';
+import type { ParentPort } from 'electron';
 
-if (!process.parentPort) {
+const port = (process as NodeJS.Process & { parentPort?: ParentPort }).parentPort;
+
+
+if (!port) {
   throw new Error('HookPulse worker must be spawned as an Electron UtilityProcess');
 }
 
-const port = process.parentPort;
 const startedAt = Date.now();
 const MAX_RETENTION_EVENTS = 50_000;
 
@@ -30,6 +35,8 @@ let activeConfig: WorkerInitConfig | null = null;
 let healthStatus: WorkerStatus['status'] = 'STARTING';
 let isForwardingPaused = false;
 let lastError: string | undefined;
+let batchWriter: BatchWriter | null = null;
+let broadcaster: WsBroadcaster | null = null;
 
 function sendToMain(msg: WorkerToMainMessage): void {
   port.postMessage(msg);
@@ -177,9 +184,27 @@ async function handleRpc(channel: keyof IpcContract, payload: unknown): Promise<
 async function initialize(config: WorkerInitConfig): Promise<void> {
   activeConfig = config;
   dbHandle = createDbClient(config.dbPath, config.migrationsFolder);
+
+  broadcaster = new WsBroadcaster({
+    port: config.wsPort,
+    getStatus: computeStatus,
+  });
+
+  batchWriter = new BatchWriter({
+    db: dbHandle.db,
+    onBatchCommitted: (items) => {
+      const [{ total }] = dbHandle!.db.select({ total: count() }).from(capturedEvents).all();
+      broadcaster?.broadcastBatch(items, total);
+    },
+    onRetentionPruned: (deletedCount, remainingCount) => {
+      broadcaster?.broadcastPruned(deletedCount, remainingCount);
+    },
+  });
+  batchWriter.start();
+
   sinkHandle = await createHttpSink({
     port: config.proxyPort,
-    db: dbHandle.db,
+    batchWriter,
   });
 
   healthStatus = 'RUNNING';
@@ -194,13 +219,15 @@ async function shutdown(): Promise<void> {
     sinkHandle = null;
   }
   if (dbHandle) {
+    batchWriter?.stop()
+    await broadcaster?.close(); broadcaster = null;
     dbHandle.close();
     dbHandle = null;
   }
   process.exit(0);
 }
 
-port.on('message', async (event) => {
+port.on('message', async (event:any) => {
   const msg = event.data as MainToWorkerMessage;
 
   if (msg.type === 'INIT') {
