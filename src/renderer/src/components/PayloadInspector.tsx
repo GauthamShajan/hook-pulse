@@ -1,9 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type JSX } from 'react';
 import { IPC_INVOKE } from '../../../shared/ipc-channels';
 import type { EventPayloadDetail } from '../../../shared/types';
+import { ReplayForm } from './ReplayForm';
 
 interface PayloadInspectorProps {
-  eventId: number | null;
+  eventId: number;
+  lastTargetUrl: string | null;
+  onReplayQueued: (targetUrl: string) => void;
   onClose: () => void;
 }
 
@@ -16,20 +19,19 @@ function formatBody(rawBody: string | null): string {
   }
 }
 
-export function PayloadInspector({ eventId, onClose }: PayloadInspectorProps) {
+/** Render with `key={eventId}` so that each event starts from a clean state. */
+export function PayloadInspector({
+  eventId,
+  lastTargetUrl,
+  onReplayQueued,
+  onClose,
+}: PayloadInspectorProps): JSX.Element {
   const [detail, setDetail] = useState<EventPayloadDetail | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (eventId === null) {
-      setDetail(null);
-      return;
-    }
-
     let cancelled = false;
-    setLoading(true);
-    setError(null);
 
     window.hookpulse
       .invoke(IPC_INVOKE.EVENT_GET_DETAIL, { id: eventId })
@@ -47,8 +49,6 @@ export function PayloadInspector({ eventId, onClose }: PayloadInspectorProps) {
       cancelled = true;
     };
   }, [eventId]);
-
-  if (eventId === null) return null;
 
   return (
     <aside
@@ -106,6 +106,11 @@ export function PayloadInspector({ eventId, onClose }: PayloadInspectorProps) {
             <pre style={{ margin: 0, background: '#1e1e1e', padding: 8, overflowX: 'auto' }}>
               {formatBody(detail.rawBody)}
             </pre>
+          </section>
+
+          <section>
+            <h4 style={{ margin: '0 0 6px', color: '#9ca3af' }}>Replay</h4>
+            <ReplayForm event={detail} lastTargetUrl={lastTargetUrl} onQueued={onReplayQueued} />
           </section>
         </div>
       )}

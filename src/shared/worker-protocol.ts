@@ -6,6 +6,8 @@ export interface WorkerInitConfig {
   migrationsFolder: string;
   proxyPort: number;
   wsPort: number;
+  /** Page origins allowed to read the live event stream */
+  allowedOrigins: string[];
 }
 
 export type MainToWorkerMessage =

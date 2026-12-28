@@ -1,0 +1,33 @@
+# Load test helpers for HookPulse. The app itself runs on the host.
+#
+#   docker compose -f docker/docker-compose.yml run --rm producer   # send webhooks to port 4040
+#   docker compose -f docker/docker-compose.yml up target           # an endpoint that can fail
+#
+# HookPulse only listens on 127.0.0.1. Docker Desktop (Windows, macOS) forwards
+# host.docker.internal there. Docker Engine on Linux does not, so use the host network instead:
+#
+#   docker run --rm --network host -v ./docker:/app:ro node:24-alpine node /app/load-generator.js
+
+name: hookpulse-load
+
+services:
+  producer:
+    image: node:24-alpine
+    profiles: [load]
+    command: node /app/load-generator.js
+    volumes:
+      - ./load-generator.js:/app/load-generator.js:ro
+    environment:
+      TARGET_URL: ${TARGET_URL:-http://host.docker.internal:4040}
+      RATE_PER_MIN: ${RATE_PER_MIN:-6000}
+      DURATION_S: ${DURATION_S:-60}
+
+  target:
+    image: node:24-alpine
+    command: node /app/target-server.js
+    volumes:
+      - ./target-server.js:/app/target-server.js:ro
+    environment:
+      START_DOWN: ${START_DOWN:-0}
+    ports:
+      - '127.0.0.1:${TARGET_PORT:-5050}:5050'

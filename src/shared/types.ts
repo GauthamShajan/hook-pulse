@@ -130,6 +130,18 @@ export interface ReplayJob {
   updatedAt: number;
 }
 
+/**
+ * What the replay list shows. Bodies and headers stay in SQLite: with 200 jobs of up to 512 KB each,
+ * sending them on every status change would flood the UI process.
+ */
+export type ReplayJobSummary = Omit<
+  ReplayJob,
+  'headers' | 'body' | 'lastResponseHeaders' | 'lastResponseBody'
+> & {
+  /** First characters of the last response body */
+  lastResponsePreview: string | null;
+};
+
 export interface CreateReplayInput {
   sourceEventId?: number | null;
   targetUrl: string;
@@ -141,7 +153,8 @@ export interface CreateReplayInput {
 }
 
 export interface ReplayListResponse {
-  jobs: ReplayJob[];
+  /** Newest first, capped at 200 */
+  jobs: ReplayJobSummary[];
   counts: Record<ReplayStatus, number>;
 }
 
@@ -203,7 +216,7 @@ export type WsMessage =
     }
   | {
       type: 'REPLAY_UPDATED';
-      job: ReplayJob;
+      job: ReplayJobSummary;
     }
   | {
       type: 'RETENTION_PRUNED';
