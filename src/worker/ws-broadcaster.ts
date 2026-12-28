@@ -1,9 +1,20 @@
 import { WebSocket, WebSocketServer } from 'ws';
-import type { EventSummary, StreamStats, WorkerStatus, WsMessage } from '../shared/types';
+import type {
+  EventSummary,
+  ReplayJobSummary,
+  StreamStats,
+  WorkerStatus,
+  WsMessage,
+} from '../shared/types';
 
 export interface WsBroadcasterOptions {
   port: number;
   host?: string;
+  /**
+   * Browsers let any website open a WebSocket to localhost, so without this check a page the user
+   * happens to visit could read their webhook traffic.
+   */
+  allowedOrigins: string[];
   getStatus: () => WorkerStatus;
 }
 
@@ -24,7 +35,13 @@ export class WsBroadcaster {
   constructor(options: WsBroadcasterOptions) {
     const host = options.host ?? '127.0.0.1';
     this.getStatus = options.getStatus;
-    this.wss = new WebSocketServer({ port: options.port, host });
+    const allowedOrigins = new Set(options.allowedOrigins);
+    this.wss = new WebSocketServer({
+      port: options.port,
+      host,
+      // Browsers always send an Origin; tools such as wscat do not, and already run on this machine
+      verifyClient: ({ origin }: { origin?: string }) => !origin || allowedOrigins.has(origin),
+    });
 
     this.wss.on('connection', (socket) => {
       this.clients.add(socket);
@@ -74,6 +91,10 @@ export class WsBroadcaster {
       deletedCount,
       totalStoredCount,
     });
+  }
+
+  public broadcastReplay(job: ReplayJobSummary): void {
+    this.broadcast({ type: 'REPLAY_UPDATED', job });
   }
 
   public async close(): Promise<void> {

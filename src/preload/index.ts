@@ -22,7 +22,7 @@ const api: HookpulseApi = {
     if (!ALLOWED_PUSH.has(channel)) {
       throw new Error(`Blocked IPC push channel: ${String(channel)}`);
     }
-    const wrapped = (_event: IpcRendererEvent, payload: IpcPushContract[typeof channel]) => {
+    const wrapped = (_event: IpcRendererEvent, payload: IpcPushContract[typeof channel]): void => {
       listener(payload);
     };
     ipcRenderer.on(channel, wrapped);

@@ -2,7 +2,7 @@
 
 **Local-First, High-Throughput Webhook Inspector & Stream Debugger**
 
-HookPulse is an offline-capable desktop developer utility built with **Electron, React, TypeScript, Node.js, and SQLite**. Designed for high-frequency edge telemetry, fintech webhook debugging, and air-gapped environments, it captures local HTTP traffic without routing sensitive payloads through third-party cloud servers, virtualizes tens of thousands of events at 60fps, and queues failed replays offline with exponential backoff.
+HookPulse is an offline-capable desktop developer utility built with **Electron, React, TypeScript, Node.js, and SQLite**. Designed for high-frequency edge telemetry, fintech webhook debugging, and air-gapped environments, it captures local HTTP traffic without routing sensitive payloads through third-party cloud servers, keeps the latest 50,000 events in SQLite, shows the newest 5,000 in a virtualized log, and queues failed replays offline with exponential backoff.
 
 ---
 
@@ -11,8 +11,8 @@ HookPulse is an offline-capable desktop developer utility built with **Electron,
 Cloud webhook bins (`Webhook.site`, `Hookdeck`) send sensitive staging payloads over the public internet and stall when connectivity drops. Session-based CLI proxies (`ngrok`) hold traffic in volatile memory and lack persistent filtering or batch replay.
 
 HookPulse bridges that gap as a single lightweight desktop binary:
-* **Zero-Cloud Privacy:** All captured headers, raw bodies (preserving exact bytes for HMAC-SHA256 signature verification), and replay queues remain strictly on your local disk.
-* **Sustained High Throughput:** Designed to ingest **5,000+ webhooks/minute** without blocking Electron's UI thread or dropping frames.
+* **Zero-Cloud Privacy:** All captured headers, raw bodies (text bodies are kept unparsed, so HMAC-SHA256 signatures still verify), and replay queues remain strictly on your local disk.
+* **Sustained High Throughput:** Handles **5,000+ webhooks/minute** in a separate process, so the UI stays responsive. Tested at 6,000/minute; see the [measured results](ARCHITECTURE.md#load-test-results).
 * **Offline-First Resilience:** Failed or paused replays persist in a local SQLite write-ahead queue and flush automatically with exponential backoff + jitter once the target endpoint recovers.
 
 ---
@@ -36,10 +36,10 @@ flowchart LR
 
 | Layer | Decision | Engineering Rationale |
 | :--- | :--- | :--- |
-| **Process Isolation** | Electron `UtilityProcess` for Proxy, WS, SQLite & Replay | Isolates synchronous `better-sqlite3` disk I/O and bursty HTTP parsing away from Electron's main UI thread so window interactions stay responsive at 60fps. |
+| **Process Isolation** | Electron `UtilityProcess` for Proxy, WS, SQLite & Replay | Isolates synchronous `better-sqlite3` disk I/O and bursty HTTP parsing away from Electron's main UI thread so window interactions stay responsive. |
 | **Relational Storage** | Two-table SQLite WAL split (`captured_events` vs. `event_payloads`) | Narrow ~100-byte metadata rows pack ~35–40 records per 4 KB SQLite B-tree leaf page, preventing multi-kilobyte JSON bodies from thrashing the OS page cache during list scans. |
 | **Primary Keys & Retention** | 64-bit `INTEGER PRIMARY KEY` + 50,000-event ring buffer | Direct `rowid` clustering eliminates secondary PK B-tree lookups and guarantees strict monotonic ordering during sub-millisecond bursts. Chunked idle pruning reuses freed SQLite pages without `VACUUM` overhead. |
-| **Stream Backpressure** | Auto-Pause on Scroll (`Live` vs. `Inspecting` mode) | Streams compact metadata over local WebSockets only when scrolled to the top (`scrollTop === 0`); scrolling down pauses UI updates while SQLite continues recording in the background. |
+| **Stream Backpressure** | Auto-Pause on Scroll (`Live` vs. `Inspecting` mode) | Compact metadata streams over a local WebSocket. Scrolling down holds new rows in a buffer so the list does not move while you read, and SQLite keeps recording in the background. |
 
 ---
 
@@ -56,20 +56,22 @@ flowchart LR
 
 ```text
 hookpulse/
-├── .github/workflows/ci.yml        # Typecheck, Vitest, Playwright & electron-builder CI
+├── .github/workflows/ci.yml        # Typecheck, lint, Vitest, build & Playwright CI
 ├── docker/
-│   ├── docker-compose.yml          # Mock webhook producer + target server
-│   └── load-generator.js           # 5,000+ req/min load & outage simulator
+│   ├── docker-compose.yml          # Webhook producer + target server
+│   ├── load-generator.js           # Fixed-rate webhook producer
+│   └── target-server.js            # Endpoint that can simulate an outage
 ├── drizzle/                        # Generated SQLite schema migrations
 ├── src/
 │   ├── shared/                     # Shared TypeScript interfaces & IPC channel constants
 │   ├── main/                       # Electron main process (window lifecycle, IPC handlers)
 │   ├── preload/                    # Strict contextBridge API (zero nodeIntegration)
 │   ├── worker/                     # Isolated UtilityProcess (Proxy, WS, SQLite, Replay loop)
-│   └── renderer/                   # React + Vite frontend (VirtualEventLog, Inspector, ReplayDrawer)
+│   └── renderer/                   # React + Vite frontend (event log, inspector, replay form & panel)
 ├── tests/
-│   ├── unit/                       # Vitest specs (batch-writer & exponential backoff state machine)
-│   └── e2e/                        # Playwright Electron capture & replay verification
+│   ├── unit/                       # Vitest specs (batch writer & replay engine)
+│   ├── e2e/                        # Playwright Electron capture & replay verification
+│   └── load/                       # Docker load test with frame-rate measurement
 ├── ARCHITECTURE.md                 # Deep-dive system trade-offs & load-test benchmarks
 └── package.json
 ```
@@ -87,10 +89,7 @@ hookpulse/
 # 1. Install dependencies (automatically rebuilds better-sqlite3 for Electron's Node ABI)
 npm install
 
-# 2. Generate SQLite migrations via Drizzle
-npm run db:generate
-
-# 3. Launch HookPulse in development mode
+# 2. Launch HookPulse in development mode
 npm run dev
 ```
 
@@ -102,13 +101,24 @@ curl -X POST http://localhost:4040/webhook/razorpay \
   -d '{"event":"payment.captured","amount":49900,"currency":"INR"}'
 ```
 
+To replay a captured webhook, select it, set the target URL under **Replay**, and choose **Send replay**. If the endpoint is down, HookPulse retries up to five times.
+
+### Tests
+```bash
+npm test             # Vitest unit tests
+npm run test:e2e     # Builds the app and drives it with Playwright
+npm run test:load    # Load test, needs Docker (RATE_PER_MIN and DURATION_S can be set)
+```
+
+Tests use their own ports and a temporary database. To run a second copy of the app the same way, set `HOOKPULSE_PROXY_PORT`, `HOOKPULSE_WS_PORT`, and `HOOKPULSE_USER_DATA`.
+
 ---
 
 ## Roadmap
 
 - [x] **Day 1:** Project scaffold, architectural specification, native SQLite ABI setup, and `contextIsolation` preload boundary
-- [ ] **Day 2–3:** Drizzle ORM schema (`captured_events`, `event_payloads`, `replay_queue`) + WAL mode + `UtilityProcess` HTTP proxy (`:4040`)
-- [ ] **Day 4–5:** 100ms transactional batch writer + 50,000-event ring-buffer pruner + local WebSocket metadata broadcaster
-- [ ] **Day 6–7:** 60fps virtualized event log (`@tanstack/react-virtual`), Auto-Pause on Scroll UX, and lazy IPC payload inspector
-- [ ] **Day 8–9:** Request editor + offline replay queue (`PENDING -> IN_FLIGHT -> BACKOFF -> DELIVERED`)
-- [ ] **Day 10–13:** Docker 5k req/min load generator, Vitest + Playwright E2E suite, GitHub Actions CI, and benchmark docs
+- [x] **Day 2–3:** Drizzle ORM schema (`captured_events`, `event_payloads`, `replay_queue`) + WAL mode + `UtilityProcess` HTTP proxy (`:4040`)
+- [x] **Day 4–5:** 100ms transactional batch writer + 50,000-event ring-buffer pruner + local WebSocket metadata broadcaster
+- [x] **Day 6–7:** 60fps virtualized event log (`@tanstack/react-virtual`), Auto-Pause on Scroll UX, and lazy IPC payload inspector
+- [x] **Day 8–9:** Request editor + offline replay queue (`PENDING -> IN_FLIGHT -> BACKOFF -> DELIVERED`)
+- [x] **Day 10–13:** Docker 6k req/min load generator, Vitest + Playwright E2E suite, GitHub Actions CI, and benchmark docs

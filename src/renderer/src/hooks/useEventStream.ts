@@ -1,22 +1,37 @@
 import { useEffect, useRef, useState } from 'react';
-import type { EventSummary, StreamStats, WorkerStatus, WsMessage } from '../../../shared/types';
+import type {
+  EventSummary,
+  ReplayJobSummary,
+  StreamStats,
+  WorkerStatus,
+  WsMessage,
+} from '../../../shared/types';
 
 export type StreamConnectionState = 'CONNECTING' | 'OPEN' | 'RECONNECTING';
 
 export interface UseEventStreamOptions {
-  wsPort: number;
+  /** Null until the worker has reported which port it uses */
+  wsPort: number | null;
   onBatch: (items: EventSummary[], stats: StreamStats) => void;
   onStatsTick?: (stats: StreamStats) => void;
   onWelcome?: (status: WorkerStatus) => void;
   onRetentionPruned?: (deletedCount: number, totalStoredCount: number) => void;
+  onReplayUpdated?: (job: ReplayJobSummary) => void;
 }
 
 export function useEventStream(options: UseEventStreamOptions): StreamConnectionState {
   const [connectionState, setConnectionState] = useState<StreamConnectionState>('CONNECTING');
   const callbacksRef = useRef(options);
-  callbacksRef.current = options;
 
   useEffect(() => {
+    callbacksRef.current = options;
+  });
+
+  const { wsPort } = options;
+
+  useEffect(() => {
+    if (wsPort === null) return;
+
     let disposed = false;
     let socket: WebSocket | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -26,7 +41,7 @@ export function useEventStream(options: UseEventStreamOptions): StreamConnection
       if (disposed) return;
       setConnectionState(attempt === 0 ? 'CONNECTING' : 'RECONNECTING');
 
-      socket = new WebSocket(`ws://127.0.0.1:${options.wsPort}`);
+      socket = new WebSocket(`ws://127.0.0.1:${wsPort}`);
 
       socket.onopen = () => {
         if (disposed) return;
@@ -52,6 +67,9 @@ export function useEventStream(options: UseEventStreamOptions): StreamConnection
               break;
             case 'RETENTION_PRUNED':
               cb.onRetentionPruned?.(msg.deletedCount, msg.totalStoredCount);
+              break;
+            case 'REPLAY_UPDATED':
+              cb.onReplayUpdated?.(msg.job);
               break;
           }
         } catch (err) {
@@ -79,7 +97,7 @@ export function useEventStream(options: UseEventStreamOptions): StreamConnection
       if (retryTimer) clearTimeout(retryTimer);
       socket?.close();
     };
-  }, [options.wsPort]);
+  }, [wsPort]);
 
   return connectionState;
 }

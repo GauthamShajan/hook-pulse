@@ -4,6 +4,11 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils';
 import icon from '../../resources/icon.png?asset';
 import { WorkerManager } from './worker-manager';
 
+// Lets tests, or a second copy of the app, use a separate database
+if (process.env['HOOKPULSE_USER_DATA']) {
+  app.setPath('userData', process.env['HOOKPULSE_USER_DATA']);
+}
+
 const workerManager = new WorkerManager();
 
 function createWindow(): void {

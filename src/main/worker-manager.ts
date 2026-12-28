@@ -6,6 +6,25 @@ import { IPC_INVOKE, IPC_PUSH, type IpcContract } from '../shared/ipc-channels';
 import type { WorkerStatus } from '../shared/types';
 import type { MainToWorkerMessage, WorkerToMainMessage } from '../shared/worker-protocol';
 
+function readPort(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const port = Number(raw);
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+    throw new Error(`${name} must be a port number, got "${raw}"`);
+  }
+  return port;
+}
+
+const PROXY_PORT = readPort('HOOKPULSE_PROXY_PORT', 4040);
+const WS_PORT = readPort('HOOKPULSE_WS_PORT', 4041);
+
+/** Origins the app's own window can have: a file in production, the Vite server in development. */
+function getAllowedOrigins(): string[] {
+  const devServerUrl = process.env['ELECTRON_RENDERER_URL'];
+  return devServerUrl ? ['file://', new URL(devServerUrl).origin] : ['file://'];
+}
+
 interface PendingRpc {
   resolve: (value: unknown) => void;
   reject: (reason: Error) => void;
@@ -17,8 +36,8 @@ export class WorkerManager {
   private pending = new Map<string, PendingRpc>();
   private latestStatus: WorkerStatus = {
     status: 'STARTING',
-    proxyPort: 4040,
-    wsPort: 4041,
+    proxyPort: PROXY_PORT,
+    wsPort: WS_PORT,
     uptimeMs: 0,
     storedEventCount: 0,
     maxRetentionEvents: 50_000,
@@ -87,8 +106,9 @@ export class WorkerManager {
       config: {
         dbPath,
         migrationsFolder,
-        proxyPort: 4040,
-        wsPort: 4041,
+        proxyPort: PROXY_PORT,
+        wsPort: WS_PORT,
+        allowedOrigins: getAllowedOrigins(),
       },
     });
   }

@@ -1,7 +1,8 @@
 import fs from 'node:fs';
-import { and, count, desc, eq, gte, inArray, like, lt, lte, or } from 'drizzle-orm';
+import { and, count, desc, eq, gte, inArray, like, lt, lte, or, type SQL } from 'drizzle-orm';
 import { IPC_INVOKE, type IpcContract } from '../shared/ipc-channels';
 import type {
+  CreateReplayInput,
   EventPageRequest,
   EventPageResponse,
   EventPayloadDetail,
@@ -17,14 +18,18 @@ import { capturedEvents, eventPayloads, replayQueue } from './db/schema';
 import { createHttpSink } from './http-sink';
 import { BatchWriter } from './batch-writer';
 import { WsBroadcaster } from './ws-broadcaster';
-import type { ParentPort } from 'electron';
+import { ReplayEngine } from './replay-engine';
+import type { MessageEvent, ParentPort } from 'electron';
 
-const port = (process as NodeJS.Process & { parentPort?: ParentPort }).parentPort;
-
-
-if (!port) {
-  throw new Error('HookPulse worker must be spawned as an Electron UtilityProcess');
+function requireParentPort(): ParentPort {
+  const { parentPort } = process as NodeJS.Process & { parentPort?: ParentPort };
+  if (!parentPort) {
+    throw new Error('HookPulse worker must be spawned as an Electron UtilityProcess');
+  }
+  return parentPort;
 }
+
+const port = requireParentPort();
 
 const startedAt = Date.now();
 const MAX_RETENTION_EVENTS = 50_000;
@@ -33,10 +38,10 @@ let dbHandle: DbHandle | null = null;
 let sinkHandle: Awaited<ReturnType<typeof createHttpSink>> | null = null;
 let activeConfig: WorkerInitConfig | null = null;
 let healthStatus: WorkerStatus['status'] = 'STARTING';
-let isForwardingPaused = false;
 let lastError: string | undefined;
 let batchWriter: BatchWriter | null = null;
 let broadcaster: WsBroadcaster | null = null;
+let replayEngine: ReplayEngine | null = null;
 
 function sendToMain(msg: WorkerToMainMessage): void {
   port.postMessage(msg);
@@ -78,7 +83,7 @@ function computeStatus(): WorkerStatus {
     storedEventCount,
     maxRetentionEvents: MAX_RETENTION_EVENTS,
     pendingReplayCount,
-    isForwardingPaused,
+    isForwardingPaused: replayEngine?.isPaused ?? false,
     dbSizeBytes: activeConfig ? getDbSizeBytes(activeConfig.dbPath) : 0,
     lastError,
   };
@@ -88,7 +93,7 @@ function queryEventPage(req: EventPageRequest): EventPageResponse {
   if (!dbHandle) throw new Error('Database not initialized');
   const { db } = dbHandle;
 
-  const conditions = [];
+  const conditions: Array<SQL | undefined> = [];
   if (req.cursorId !== undefined) {
     conditions.push(lt(capturedEvents.id, req.cursorId));
   }
@@ -155,6 +160,11 @@ function queryEventDetail(id: number): EventPayloadDetail | null {
   };
 }
 
+function requireReplayEngine(): ReplayEngine {
+  if (!replayEngine) throw new Error('Replay engine not initialized');
+  return replayEngine;
+}
+
 async function handleRpc(channel: keyof IpcContract, payload: unknown): Promise<unknown> {
   switch (channel) {
     case IPC_INVOKE.WORKER_GET_STATUS:
@@ -162,7 +172,7 @@ async function handleRpc(channel: keyof IpcContract, payload: unknown): Promise<
 
     case IPC_INVOKE.WORKER_TOGGLE_PAUSE: {
       const { paused } = payload as { paused: boolean };
-      isForwardingPaused = paused;
+      requireReplayEngine().setPaused(paused);
       const status = computeStatus();
       sendToMain({ type: 'STATUS', status });
       return status;
@@ -176,6 +186,12 @@ async function handleRpc(channel: keyof IpcContract, payload: unknown): Promise<
       return queryEventDetail(id);
     }
 
+    case IPC_INVOKE.REPLAY_ENQUEUE:
+      return requireReplayEngine().enqueue(payload as CreateReplayInput);
+
+    case IPC_INVOKE.REPLAY_LIST:
+      return requireReplayEngine().list();
+
     default:
       throw new Error(`Channel not yet implemented in worker: ${String(channel)}`);
   }
@@ -187,6 +203,7 @@ async function initialize(config: WorkerInitConfig): Promise<void> {
 
   broadcaster = new WsBroadcaster({
     port: config.wsPort,
+    allowedOrigins: config.allowedOrigins,
     getStatus: computeStatus,
   });
 
@@ -201,6 +218,12 @@ async function initialize(config: WorkerInitConfig): Promise<void> {
     },
   });
   batchWriter.start();
+
+  replayEngine = new ReplayEngine({
+    db: dbHandle.db,
+    onJobUpdated: (job) => broadcaster?.broadcastReplay(job),
+  });
+  replayEngine.start();
 
   sinkHandle = await createHttpSink({
     port: config.proxyPort,
@@ -219,7 +242,9 @@ async function shutdown(): Promise<void> {
     sinkHandle = null;
   }
   if (dbHandle) {
-    batchWriter?.stop()
+    // Must finish before the database closes: it writes interrupted jobs back to the queue
+    await replayEngine?.stop();
+    batchWriter?.stop();
     await broadcaster?.close(); broadcaster = null;
     dbHandle.close();
     dbHandle = null;
@@ -227,7 +252,7 @@ async function shutdown(): Promise<void> {
   process.exit(0);
 }
 
-port.on('message', async (event:any) => {
+port.on('message', async (event: MessageEvent) => {
   const msg = event.data as MainToWorkerMessage;
 
   if (msg.type === 'INIT') {
