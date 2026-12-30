@@ -1,262 +1,232 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
-import { useVirtualizer } from '@tanstack/react-virtual';
 import { IPC_INVOKE, IPC_PUSH } from '../../shared/ipc-channels';
 import type { EventSummary, StreamStats, WorkerStatus } from '../../shared/types';
+import { CopyButton } from './components/CopyButton';
+import { EmptyLog } from './components/EmptyLog';
 import { PayloadInspector } from './components/PayloadInspector';
 import { ReplayPanel } from './components/ReplayPanel';
+import { RequestLog } from './components/RequestLog';
+import { TrafficPulse } from './components/TrafficPulse';
+import { plural, toMessage } from './format';
 import { useEventStream } from './hooks/useEventStream';
+import { NO_FILTER, useRequestLog } from './hooks/useRequestLog';
 import { useReplayJobs } from './hooks/useReplayJobs';
 
-const ROW_HEIGHT = 34;
-const MAX_VISIBLE_EVENTS = 5_000;
+const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+const LAST_TARGET_KEY = 'last-replay-target';
+
+function describeFailure(status: WorkerStatus): string {
+  if (status.lastError?.includes('EADDRINUSE')) {
+    const port = /:(\d+)\b/.exec(status.lastError)?.[1] ?? status.proxyPort;
+    return `HookPulse can't receive requests because port ${port} is already in use. Close the other program, or the other copy of HookPulse, then start HookPulse again.`;
+  }
+  return `HookPulse can't receive requests. Start it again. Details: ${status.lastError ?? 'unknown error'}`;
+}
 
 export default function App(): JSX.Element {
   const [workerStatus, setWorkerStatus] = useState<WorkerStatus | null>(null);
-  const [events, setEvents] = useState<EventSummary[]>([]);
   const [stats, setStats] = useState<StreamStats>({
     eventsPerMin: 0,
     avgLatencyMs: 0,
     storedCount: 0,
   });
-  const [selectedEventId, setSelectedEventId] = useState<number | null>(null);
-  const [isAutoPaused, setIsAutoPaused] = useState(false);
-  const [pendingCount, setPendingCount] = useState(0);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isReplayPanelOpen, setIsReplayPanelOpen] = useState(false);
-  const [lastTargetUrl, setLastTargetUrl] = useState<string | null>(null);
+  const [lastTargetUrl, setLastTargetUrl] = useState(() => localStorage.getItem(LAST_TARGET_KEY));
   const { replays, error: replayError, refresh: refreshReplays } = useReplayJobs();
+  const log = useRequestLog(setError);
 
-  const scrollParentRef = useRef<HTMLDivElement>(null);
-  const pendingBufferRef = useRef<EventSummary[]>([]);
-  const isPausedRef = useRef(false);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const trafficRef = useRef(new Map<number, number>());
 
-  const updateAutoPaused = useCallback((paused: boolean) => {
-    isPausedRef.current = paused;
-    setIsAutoPaused(paused);
+  const applyStatus = useCallback((status: WorkerStatus) => {
+    setWorkerStatus(status);
+    setStats((previous) => ({ ...previous, storedCount: status.storedEventCount }));
   }, []);
 
   useEffect(() => {
     window.hookpulse
       .invoke(IPC_INVOKE.WORKER_GET_STATUS)
-      .then((status) => {
-        setWorkerStatus(status);
-        setStats((prev) => ({ ...prev, storedCount: status.storedEventCount }));
-      })
-      .catch((err: unknown) => setError(String(err)));
+      .then(applyStatus)
+      .catch((err: unknown) => setError(toMessage(err)));
+    return window.hookpulse.onPush(IPC_PUSH.WORKER_STATUS_CHANGED, applyStatus);
+  }, [applyStatus]);
 
-    window.hookpulse
-      .invoke(IPC_INVOKE.EVENTS_GET_PAGE, { limit: 200 })
-      .then((page) => {
-        setEvents(page.items);
-        setStats((prev) => ({ ...prev, storedCount: page.totalStoredCount }));
-      })
-      .catch((err: unknown) => setError(String(err)));
-
-    return window.hookpulse.onPush(IPC_PUSH.WORKER_STATUS_CHANGED, (status) => {
-      setWorkerStatus(status);
-    });
-  }, []);
-
-  const handleBatch = useCallback((incoming: EventSummary[], nextStats: StreamStats) => {
-    setStats(nextStats);
-    const reversed = [...incoming].reverse();
-
-    if (isPausedRef.current) {
-      pendingBufferRef.current = [...reversed, ...pendingBufferRef.current].slice(0, MAX_VISIBLE_EVENTS);
-      setPendingCount(pendingBufferRef.current.length);
-      return;
-    }
-
-    setEvents((prev) => [...reversed, ...prev].slice(0, MAX_VISIBLE_EVENTS));
-  }, []);
-
-  const handleScroll = useCallback(() => {
-    const el = scrollParentRef.current;
-    if (!el) return;
-    if (el.scrollTop > 20 && !isPausedRef.current) {
-      updateAutoPaused(true);
-    } else if (el.scrollTop <= 5 && isPausedRef.current && pendingBufferRef.current.length === 0) {
-      updateAutoPaused(false);
-    }
-  }, [updateAutoPaused]);
-
-  const resumeLiveStream = useCallback(() => {
-    const buffered = pendingBufferRef.current;
-    pendingBufferRef.current = [];
-    setPendingCount(0);
-    updateAutoPaused(false);
-
-    if (buffered.length > 0) {
-      setEvents((prev) => [...buffered, ...prev].slice(0, MAX_VISIBLE_EVENTS));
-    }
-    scrollParentRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [updateAutoPaused]);
-
-  const toggleSending = useCallback(() => {
-    window.hookpulse
-      .invoke(IPC_INVOKE.WORKER_TOGGLE_PAUSE, { paused: !workerStatus?.isForwardingPaused })
-      .then(setWorkerStatus)
-      .catch((err: unknown) => setError(String(err)));
-  }, [workerStatus?.isForwardingPaused]);
-
-  const handleReplayQueued = useCallback((targetUrl: string) => {
-    setLastTargetUrl(targetUrl);
-    setIsReplayPanelOpen(true);
+  useEffect(() => {
+    const focusSearch = (event: KeyboardEvent): void => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        searchRef.current?.select();
+      }
+    };
+    window.addEventListener('keydown', focusSearch);
+    return () => window.removeEventListener('keydown', focusSearch);
   }, []);
 
   const connectionState = useEventStream({
     wsPort: workerStatus?.wsPort ?? null,
     onWelcome: (status) => {
-      setWorkerStatus(status);
-      setStats((prev) => ({ ...prev, storedCount: status.storedEventCount }));
+      applyStatus(status);
       refreshReplays();
     },
     onReplayUpdated: refreshReplays,
-    onBatch: handleBatch,
+    onBatch: (batch: EventSummary[], nextStats) => {
+      setStats(nextStats);
+      for (const { receivedAt } of batch) {
+        const second = Math.floor(receivedAt / 1_000);
+        trafficRef.current.set(second, (trafficRef.current.get(second) ?? 0) + 1);
+      }
+      log.addLive(batch);
+    },
     onStatsTick: setStats,
-    onRetentionPruned: (_deletedCount, totalStoredCount) => {
-      setStats((prev) => ({ ...prev, storedCount: totalStoredCount }));
+    onRetentionPruned: (_deletedCount, storedCount) => {
+      setStats((previous) => ({ ...previous, storedCount }));
     },
   });
 
-  const rowVirtualizer = useVirtualizer({
-    count: events.length,
-    getScrollElement: () => scrollParentRef.current,
-    estimateSize: () => ROW_HEIGHT,
-    overscan: 12,
-  });
+  const resumeLog = (): void => {
+    // Jump rather than glide: scroll events on the way up would pause the log again
+    scrollerRef.current?.scrollTo({ top: 0 });
+    log.resume();
+  };
 
-  if (error) {
-    return <pre style={{ color: 'crimson', padding: 16 }}>Error: {error}</pre>;
-  }
+  const closeInspector = (): void => {
+    setSelectedId(null);
+    listRef.current?.focus();
+  };
+
+  const toggleSending = (): void => {
+    window.hookpulse
+      .invoke(IPC_INVOKE.WORKER_TOGGLE_PAUSE, { paused: !workerStatus?.isForwardingPaused })
+      .then(applyStatus)
+      .catch((err: unknown) => setError(toMessage(err)));
+  };
+
+  const handleReplayQueued = (targetUrl: string): void => {
+    localStorage.setItem(LAST_TARGET_KEY, targetUrl);
+    setLastTargetUrl(targetUrl);
+    setIsReplayPanelOpen(true);
+  };
+
+  const hasFailed = workerStatus?.status === 'ERROR';
+  const isRunning = workerStatus?.status === 'RUNNING';
+  const address = `http://127.0.0.1:${workerStatus?.proxyPort ?? 4040}`;
+  const waitingReplays =
+    replays.counts.PENDING + replays.counts.IN_FLIGHT + replays.counts.BACKOFF;
+  const isFiltered = log.query.search.trim() !== '' || log.query.method !== 'ALL';
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        width: '100vw',
-        height: '100vh',
-        background: '#0b0b0b',
-        color: '#eee',
-        position: 'relative',
-      }}
-    >
-{isAutoPaused && (
-            <button
-              onClick={resumeLiveStream}
-              style={{
-                position: 'absolute',
-                top: 32,
-                left: '50%',
-                transform: 'translateX(-50%)',
-                zIndex: 10,
-                background: '#2563eb',
-                color: '#fff',
-                border: 'none',
-                borderRadius: 999,
-                padding: '6px 14px',
-                fontSize: 12,
-                fontFamily: 'monospace',
-                whiteSpace: 'nowrap',
-                boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
-                cursor: 'pointer',
-              }}
-            >
-              {pendingCount > 0 ? `${pendingCount} new — Resume` : 'Paused — Resume'}
-            </button>
-          )}
-      <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-          <header
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: 20,
-              padding: '10px 16px',
-              borderBottom: '1px solid #333',
-              fontFamily: 'monospace',
-              fontSize: 13,
-              alignItems: 'center',
-            }}
-          >
-            <strong>HookPulse</strong>
-            <span>Worker: {workerStatus?.status ?? 'STARTING'}</span>
-            <span>WS: {connectionState}</span>
-            <span>Rate: {stats.eventsPerMin} req/min</span>
-            <span>Avg: {stats.avgLatencyMs}ms</span>
-            <span>Stored: {stats.storedCount.toLocaleString()}</span>
-            <button
-              onClick={() => setIsReplayPanelOpen((open) => !open)}
-              style={{ marginLeft: 'auto', cursor: 'pointer', whiteSpace: 'nowrap' }}
-            >
-              Replays ({replays.counts.PENDING + replays.counts.IN_FLIGHT + replays.counts.BACKOFF}{' '}
-              waiting)
-            </button>
-          </header>
-
-          <div
-            ref={scrollParentRef}
-            onScroll={handleScroll}
-            style={{ flex: 1, overflowY: 'auto', fontFamily: 'monospace' }}
-          >
-            {events.length === 0 ? (
-              <p style={{ padding: 16, margin: 0, color: '#9ca3af' }}>
-                Waiting for webhooks on http://127.0.0.1:{workerStatus?.proxyPort ?? 4040}...
-              </p>
-            ) : (
-              <div style={{ height: rowVirtualizer.getTotalSize(), position: 'relative', width: '100%' }}>
-                {rowVirtualizer.getVirtualItems().map((virtualRow) => {
-                  const ev = events[virtualRow.index];
-                  const isSelected = ev.id === selectedEventId;
-
-                  return (
-                    <div
-                      key={ev.id}
-                      onClick={() => setSelectedEventId(ev.id)}
-                      style={{
-                        position: 'absolute',
-                        top: 0,
-                        left: 0,
-                        width: '100%',
-                        height: `${virtualRow.size}px`,
-                        transform: `translateY(${virtualRow.start}px)`,
-                        display: 'grid',
-                        gridTemplateColumns: '76px 70px 56px 1fr 72px 84px',
-                        gap: 8,
-                        alignItems: 'center',
-                        padding: '0 12px',
-                        borderBottom: '1px solid #1f1f1f',
-                        fontSize: 12.5,
-                        cursor: 'pointer',
-                        background: isSelected ? '#1e293b' : 'transparent',
-                      }}
-                    >
-                      <span style={{ color: '#9ca3af' }}>#{ev.id}</span>
-                      <strong>{ev.method}</strong>
-                      <span style={{ color: ev.statusCode && ev.statusCode >= 400 ? '#f87171' : '#4ade80' }}>
-                        {ev.statusCode ?? '-'}
-                      </span>
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {ev.path}
-                      </span>
-                      <span>{ev.latencyMs}ms</span>
-                      <span style={{ color: '#9ca3af' }}>{ev.bodySizeBytes}B</span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+    <div className="app">
+      <header className="top">
+        <h1>HookPulse</h1>
+        {isRunning && connectionState === 'OPEN' ? (
+          <div className="address">
+            <span>Listening on</span>
+            <code>{address}</code>
+            <CopyButton text={address} label="Copy address" />
           </div>
-        </div>
+        ) : (
+          <p className="address" role="status">
+            {hasFailed && 'Not receiving requests'}
+            {isRunning && 'Still saving requests. Reconnecting the live log…'}
+            {!hasFailed && !isRunning && 'Starting…'}
+          </p>
+        )}
+        <TrafficPulse countsRef={trafficRef} lastMinute={stats.eventsPerMin} />
+        <button
+          className="button"
+          aria-expanded={isReplayPanelOpen}
+          onClick={() => setIsReplayPanelOpen((open) => !open)}
+        >
+          Replays
+          {waitingReplays > 0 && <span className="count">{waitingReplays} waiting</span>}
+        </button>
+      </header>
 
-        {selectedEventId !== null && (
+      {hasFailed && (
+        <p className="banner" role="alert">
+          {describeFailure(workerStatus)}
+        </p>
+      )}
+      {error && (
+        <div className="banner" role="alert">
+          <p>{error}</p>
+          <button className="button" onClick={() => setError(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <div className="workspace">
+        <main>
+          <div className="toolbar">
+            <input
+              ref={searchRef}
+              type="search"
+              className="field"
+              aria-label="Search requests"
+              placeholder="Search path or ID"
+              spellCheck={false}
+              value={log.query.search}
+              onChange={(event) => log.setQuery({ ...log.query, search: event.target.value })}
+            />
+            <select
+              className="field"
+              aria-label="Method"
+              value={log.query.method}
+              onChange={(event) => log.setQuery({ ...log.query, method: event.target.value })}
+            >
+              <option value="ALL">All methods</option>
+              {METHODS.map((method) => (
+                <option key={method}>{method}</option>
+              ))}
+            </select>
+            <span className="stored">{stats.storedCount.toLocaleString()} stored</span>
+            <button
+              className={log.isPaused ? 'button primary' : 'button'}
+              onClick={log.isPaused ? resumeLog : log.pause}
+            >
+              {!log.isPaused && 'Pause log'}
+              {log.isPaused && log.waitingCount === 0 && 'Resume log'}
+              {log.isPaused &&
+                log.waitingCount > 0 &&
+                `Show ${plural(log.waitingCount, 'new request')}`}
+            </button>
+          </div>
+
+          {log.requests.length > 0 ? (
+            <RequestLog
+              log={log}
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+              scrollerRef={scrollerRef}
+              listRef={listRef}
+            />
+          ) : (
+            <EmptyLog
+              address={address}
+              isLoading={log.isLoading}
+              isFiltered={isFiltered}
+              canReceive={isRunning}
+              onClearFilter={() => {
+                log.setQuery(NO_FILTER);
+                searchRef.current?.focus();
+              }}
+              onError={setError}
+            />
+          )}
+        </main>
+
+        {selectedId !== null && (
           <PayloadInspector
-            key={selectedEventId}
-            eventId={selectedEventId}
+            key={selectedId}
+            eventId={selectedId}
             lastTargetUrl={lastTargetUrl}
             onReplayQueued={handleReplayQueued}
-            onClose={() => setSelectedEventId(null)}
+            onClose={closeInspector}
           />
         )}
       </div>
@@ -267,6 +237,7 @@ export default function App(): JSX.Element {
           error={replayError}
           isPaused={workerStatus?.isForwardingPaused ?? false}
           onTogglePause={toggleSending}
+          onOpenRequest={setSelectedId}
           onClose={() => setIsReplayPanelOpen(false)}
         />
       )}

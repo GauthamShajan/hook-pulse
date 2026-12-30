@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { and, count, desc, eq, gte, inArray, like, lt, lte, or, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, gte, inArray, lt, lte, or, sql, type Column, type SQL } from 'drizzle-orm';
 import { IPC_INVOKE, type IpcContract } from '../shared/ipc-channels';
 import type {
   CreateReplayInput,
@@ -109,8 +109,10 @@ function queryEventPage(req: EventPageRequest): EventPageResponse {
     conditions.push(and(gte(capturedEvents.statusCode, base), lte(capturedEvents.statusCode, base + 99)));
   }
   if (filter?.search && filter.search.trim().length > 0) {
-    const pattern = `%${filter.search.trim()}%`;
-    conditions.push(or(like(capturedEvents.path, pattern), like(capturedEvents.externalId, pattern)));
+    // In LIKE, % and _ are wildcards. Underscores are common in paths, so match them literally.
+    const pattern = `%${filter.search.trim().replace(/[\\%_]/g, '\\$&')}%`;
+    const contains = (column: Column): SQL => sql`${column} LIKE ${pattern} ESCAPE '\\'`;
+    conditions.push(or(contains(capturedEvents.path), contains(capturedEvents.externalId)));
   }
 
   const pageSize = Math.min(Math.max(1, req.limit), 500);

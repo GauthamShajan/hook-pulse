@@ -63,7 +63,7 @@ export const test = base.extend<{ app: HookPulseApp }>({
           : { cwd: PROJECT_ROOT }),
       });
       const page = await electron.firstWindow();
-      await page.getByText('WS: OPEN').waitFor();
+      await page.getByText('Listening on').waitFor();
       return { electron, page };
     };
 

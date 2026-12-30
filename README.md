@@ -101,7 +101,7 @@ curl -X POST http://localhost:4040/webhook/razorpay \
   -d '{"event":"payment.captured","amount":49900,"currency":"INR"}'
 ```
 
-To replay a captured webhook, select it, set the target URL under **Replay**, and choose **Send replay**. If the endpoint is down, HookPulse retries up to five times.
+To replay a captured webhook, select it, set the target URL, and choose **Replay**. **Edit before replaying** lets you change the headers and body first. If the endpoint is down, HookPulse retries up to five times.
 
 ### Windows installer
 ```bash
