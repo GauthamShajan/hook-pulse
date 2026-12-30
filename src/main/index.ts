@@ -43,7 +43,8 @@ function createWindow(): void {
 }
 
 app.whenReady().then(() => {
-  electronApp.setAppUserModelId('com.electron');
+  // Must match appId in electron-builder.yml, so Windows links the window to its shortcut
+  electronApp.setAppUserModelId('io.github.gauthamshajan.hookpulse');
 
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window);

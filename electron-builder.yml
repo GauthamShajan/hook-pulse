@@ -1,14 +1,15 @@
-appId: com.electron.app
+appId: io.github.gauthamshajan.hookpulse
 productName: hook-pulse
 directories:
   buildResources: build
+# Only what the app needs at run time. Production dependencies and package.json are always added.
 files:
-  - '!**/.vscode/*'
-  - '!src/*'
-  - '!electron.vite.config.{js,ts,mjs,cjs}'
-  - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
-  - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
-  - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
+  - out/**
+  - resources/**
+# The worker reads the database migrations from disk, next to the app archive
+extraResources:
+  - from: drizzle
+    to: drizzle
 asarUnpack:
   - resources/**
 win:
@@ -38,6 +39,5 @@ linux:
 appImage:
   artifactName: ${name}-${version}.${ext}
 npmRebuild: false
-publish:
-  provider: generic
-  url: https://example.com/auto-updates
+# The app has no auto-updater
+publish: null

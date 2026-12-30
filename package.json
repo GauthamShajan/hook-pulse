@@ -1,10 +1,10 @@
 {
   "name": "hook-pulse",
   "version": "1.0.0",
-  "description": "An Electron application with React and TypeScript",
+  "description": "Local-first webhook inspector with offline replay",
   "main": "./out/main/index.js",
-  "author": "example.com",
-  "homepage": "https://electron-vite.org",
+  "author": "Gautham Shajan",
+  "homepage": "https://github.com/GauthamShajan/hook-pulse",
   "scripts": {
     "format": "prettier --write .",
     "lint": "eslint --cache .",

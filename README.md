@@ -103,6 +103,13 @@ curl -X POST http://localhost:4040/webhook/razorpay \
 
 To replay a captured webhook, select it, set the target URL under **Replay**, and choose **Send replay**. If the endpoint is down, HookPulse retries up to five times.
 
+### Windows installer
+```bash
+npm run build:win    # Creates dist/hook-pulse-<version>-setup.exe
+```
+
+The installer is not code-signed, so Windows may show a SmartScreen warning. To run the end-to-end tests on an installed copy, set `HOOKPULSE_EXECUTABLE` to its `.exe` and run `npx playwright test --project=e2e`.
+
 ### Tests
 ```bash
 npm test             # Vitest unit tests

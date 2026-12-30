@@ -6,6 +6,8 @@ import path from 'node:path';
 import { _electron, test as base, type ElectronApplication, type Page } from '@playwright/test';
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
+/** Set this to an installed or unpacked HookPulse executable to test that instead of `out/` */
+const PACKAGED_APP = process.env['HOOKPULSE_EXECUTABLE'];
 
 async function getFreePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -49,11 +51,16 @@ export const test = base.extend<{ app: HookPulseApp }>({
     });
 
     const launch = async (): Promise<{ electron: ElectronApplication; page: Page }> => {
+      const args = PACKAGED_APP ? [] : ['.'];
+      // Chromium's sandbox needs system setup that CI containers do not have
+      if (process.env['CI'] && process.platform === 'linux') args.push('--no-sandbox');
       const electron = await _electron.launch({
-        // Chromium's sandbox needs system setup that CI containers do not have
-        args: process.env['CI'] && process.platform === 'linux' ? ['.', '--no-sandbox'] : ['.'],
-        cwd: PROJECT_ROOT,
+        args,
         env,
+        // A packaged app must find its own files, so do not start it inside the project
+        ...(PACKAGED_APP
+          ? { executablePath: PACKAGED_APP, cwd: path.dirname(PACKAGED_APP) }
+          : { cwd: PROJECT_ROOT }),
       });
       const page = await electron.firstWindow();
       await page.getByText('WS: OPEN').waitFor();
