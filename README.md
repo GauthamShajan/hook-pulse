@@ -4,6 +4,12 @@
 
 HookPulse is an offline-capable desktop developer utility built with **Electron, React, TypeScript, Node.js, and SQLite**. Designed for high-frequency edge telemetry, fintech webhook debugging, and air-gapped environments, it captures local HTTP traffic without routing sensitive payloads through third-party cloud servers, keeps the latest 50,000 events in SQLite, shows the newest 5,000 in a virtualized log, and queues failed replays offline with exponential backoff.
 
+![HookPulse with a list of captured webhooks, the selected one's details, and a replay waiting for its next try](docs/hookpulse-retrying.png)
+
+Here the endpoint is down, so the replay waits before trying again. Once the endpoint is back, the same replay is delivered:
+
+![The same replay marked as delivered on the fourth of five attempts](docs/hookpulse-delivered.png)
+
 ---
 
 ## Why HookPulse?
@@ -39,7 +45,7 @@ flowchart LR
 | **Process Isolation** | Electron `UtilityProcess` for Proxy, WS, SQLite & Replay | Isolates synchronous `better-sqlite3` disk I/O and bursty HTTP parsing away from Electron's main UI thread so window interactions stay responsive. |
 | **Relational Storage** | Two-table SQLite WAL split (`captured_events` vs. `event_payloads`) | Narrow ~100-byte metadata rows pack ~35–40 records per 4 KB SQLite B-tree leaf page, preventing multi-kilobyte JSON bodies from thrashing the OS page cache during list scans. |
 | **Primary Keys & Retention** | 64-bit `INTEGER PRIMARY KEY` + 50,000-event ring buffer | Direct `rowid` clustering eliminates secondary PK B-tree lookups and guarantees strict monotonic ordering during sub-millisecond bursts. Chunked idle pruning reuses freed SQLite pages without `VACUUM` overhead. |
-| **Stream Backpressure** | Auto-Pause on Scroll (`Live` vs. `Inspecting` mode) | Compact metadata streams over a local WebSocket. Scrolling down holds new rows in a buffer so the list does not move while you read, and SQLite keeps recording in the background. |
+| **Stream Backpressure** | Auto-Pause on Scroll (live or paused) | Compact metadata streams over a local WebSocket. Scrolling down holds new rows in a buffer so the list does not move while you read, and SQLite keeps recording in the background. |
 
 ---
 

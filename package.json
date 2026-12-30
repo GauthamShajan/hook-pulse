@@ -1,10 +1,14 @@
 {
   "name": "hook-pulse",
   "version": "1.0.0",
-  "description": "Local-first webhook inspector with offline replay",
+  "description": "Desktop app that captures, inspects and replays webhooks on your own machine",
   "main": "./out/main/index.js",
   "author": "Gautham Shajan",
   "homepage": "https://github.com/GauthamShajan/hook-pulse",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GauthamShajan/hook-pulse.git"
+  },
   "scripts": {
     "format": "prettier --write .",
     "lint": "eslint --cache .",
