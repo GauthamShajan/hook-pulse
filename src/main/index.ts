@@ -43,7 +43,7 @@ function createWindow(): void {
 }
 
 app.whenReady().then(() => {
-  electronApp.setAppUserModelId('com.electron');
+  electronApp.setAppUserModelId('io.github.gauthamshajan.hookpulse');
 
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window);

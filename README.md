@@ -4,6 +4,12 @@
 
 HookPulse is an offline-capable desktop developer utility built with **Electron, React, TypeScript, Node.js, and SQLite**. Designed for high-frequency edge telemetry, fintech webhook debugging, and air-gapped environments, it captures local HTTP traffic without routing sensitive payloads through third-party cloud servers, keeps the latest 50,000 events in SQLite, shows the newest 5,000 in a virtualized log, and queues failed replays offline with exponential backoff.
 
+![HookPulse with a list of captured webhooks, the selected one's headers and body, and a replay waiting for its next try](docs/hookpulse-retrying.png)
+
+Here the endpoint is down, so the replay waits before trying again. Once the endpoint is back, the same replay is delivered:
+
+![The same replay marked as delivered on the fourth of five attempts](docs/hookpulse-delivered.png)
+
 ---
 
 ## Why HookPulse?
