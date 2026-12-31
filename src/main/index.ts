@@ -1,4 +1,4 @@
-import { app, shell, BrowserWindow, ipcMain } from 'electron';
+import { app, shell, BrowserWindow, ipcMain, nativeTheme } from 'electron';
 import { join } from 'path';
 import { electronApp, optimizer, is } from '@electron-toolkit/utils';
 import icon from '../../resources/icon.png?asset';
@@ -13,8 +13,12 @@ const workerManager = new WorkerManager();
 
 function createWindow(): void {
   const mainWindow = new BrowserWindow({
-    width: 900,
-    height: 670,
+    width: 1200,
+    height: 780,
+    minWidth: 860,
+    minHeight: 520,
+    // Same as --ground in main.css, so the window does not flash white while it loads
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0f2029' : '#f1f6f6',
     show: false,
     autoHideMenuBar: true,
     ...(process.platform === 'linux' ? { icon } : {}),
@@ -43,6 +47,7 @@ function createWindow(): void {
 }
 
 app.whenReady().then(() => {
+  // Must match appId in electron-builder.yml, so Windows links the window to its shortcut
   electronApp.setAppUserModelId('io.github.gauthamshajan.hookpulse');
 
   app.on('browser-window-created', (_, window) => {

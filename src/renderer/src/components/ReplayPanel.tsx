@@ -6,27 +6,48 @@ interface ReplayPanelProps {
   error: string | null;
   isPaused: boolean;
   onTogglePause: () => void;
+  onOpenRequest: (eventId: number) => void;
   onClose: () => void;
 }
 
-const STATUS_VIEW: Record<ReplayStatus, { label: string; color: string }> = {
-  PENDING: { label: 'Pending', color: '#9ca3af' },
-  IN_FLIGHT: { label: 'Sending', color: '#60a5fa' },
-  BACKOFF: { label: 'Waiting to retry', color: '#f59e0b' },
-  DELIVERED: { label: 'Delivered', color: '#4ade80' },
-  DEAD_LETTER: { label: 'Gave up', color: '#f87171' },
+/** Each status has its own shape as well as its own color. Paths are drawn in a 16 x 16 box. */
+const STATUS_VIEW: Record<ReplayStatus, { label: string; tone: string; icon: string }> = {
+  PENDING: { label: 'Queued', tone: 'muted', icon: 'M3 5h10M3 8h10M3 11h6' },
+  IN_FLIGHT: { label: 'Sending', tone: 'accent', icon: 'M3 8h10M9 4l4 4-4 4' },
+  BACKOFF: { label: 'Waiting to retry', tone: 'wait', icon: 'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2M8 5v3l2 2' },
+  DELIVERED: { label: 'Delivered', tone: 'ok', icon: 'M3 8.5l3.5 3.5L13 5' },
+  DEAD_LETTER: { label: 'Failed', tone: 'fail', icon: 'M4 4l8 8M12 4l-8 8' },
 };
 
 const STATUS_ORDER = Object.keys(STATUS_VIEW) as ReplayStatus[];
 
+function Status({ status, count }: { status: ReplayStatus; count?: number }): JSX.Element {
+  const { label, tone, icon } = STATUS_VIEW[status];
+  return (
+    <span className={`status ${tone}`}>
+      <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+        <path d={icon} />
+      </svg>
+      {count === undefined ? label : `${count} ${label.toLowerCase()}`}
+    </span>
+  );
+}
+
+function explainError(error: string | null): string {
+  if (!error) return 'Failed';
+  if (error.includes('ECONNREFUSED')) return 'Nothing is listening at this address (ECONNREFUSED)';
+  if (error.includes('ENOTFOUND')) return 'This host name was not found (ENOTFOUND)';
+  return error;
+}
+
 function describeResult(job: ReplayJobSummary, now: number, isPaused: boolean): string {
   if (job.status === 'BACKOFF' && job.nextRetryAt !== null) {
     const seconds = Math.max(0, Math.ceil((job.nextRetryAt - now) / 1_000));
-    const when = isPaused ? 'paused' : seconds === 0 ? 'retrying now' : `next try in ${seconds}s`;
-    return `${job.lastError ?? 'Failed'} (${when})`;
+    const next = seconds === 0 ? 'Trying again now' : `Next try in ${seconds} s`;
+    return `${explainError(job.lastError)}. ${isPaused ? 'Sending is paused' : next}`;
   }
-  if (job.status === 'DELIVERED') return `${job.lastStatusCode} in ${job.lastLatencyMs}ms`;
-  if (job.status === 'DEAD_LETTER') return job.lastError ?? 'Failed';
+  if (job.status === 'DELIVERED') return `Answered ${job.lastStatusCode} in ${job.lastLatencyMs} ms`;
+  if (job.status === 'DEAD_LETTER') return explainError(job.lastError);
   return '';
 }
 
@@ -35,6 +56,7 @@ export function ReplayPanel({
   error,
   isPaused,
   onTogglePause,
+  onOpenRequest,
   onClose,
 }: ReplayPanelProps): JSX.Element {
   const [now, setNow] = useState(() => Date.now());
@@ -47,80 +69,80 @@ export function ReplayPanel({
   }, [hasCountdown]);
 
   return (
-    <section
-      aria-label="Replays"
-      style={{
-        height: 240,
-        display: 'flex',
-        flexDirection: 'column',
-        borderTop: '1px solid #333',
-        background: '#111',
-        fontFamily: 'monospace',
-        fontSize: 12,
-      }}
-    >
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          gap: 14,
-          alignItems: 'center',
-          padding: '8px 12px',
-          borderBottom: '1px solid #222',
-        }}
-      >
-        <strong>Replays</strong>
-        {STATUS_ORDER.map((status) => (
-          <span key={status} style={{ color: STATUS_VIEW[status].color }}>
-            {STATUS_VIEW[status].label}: {replays.counts[status]}
-          </span>
+    <section aria-label="Replays" className="replays">
+      <div className="replays-head">
+        <h2>Replays</h2>
+        {STATUS_ORDER.filter((status) => replays.counts[status] > 0).map((status) => (
+          <Status key={status} status={status} count={replays.counts[status]} />
         ))}
-        <span style={{ flex: 1 }} />
-        <button onClick={onTogglePause} style={{ cursor: 'pointer' }}>
+        <span className="spacer" />
+        {isPaused && <span className="wait">Sending is paused. New replays wait here.</span>}
+        <button className={isPaused ? 'button primary' : 'button'} onClick={onTogglePause}>
           {isPaused ? 'Resume sending' : 'Pause sending'}
         </button>
-        <button onClick={onClose} style={{ cursor: 'pointer' }}>
+        <button className="button" onClick={onClose}>
           Hide
         </button>
       </div>
 
-      {error && <p style={{ color: '#f87171', padding: '8px 12px' }}>{error}</p>}
+      {error && (
+        <p className="message fail" role="alert">
+          {error}
+        </p>
+      )}
 
-      <div style={{ flex: 1, overflowY: 'auto' }}>
+      <div className="replays-list">
         {replays.jobs.length === 0 ? (
-          <p style={{ padding: 12, color: '#9ca3af' }}>
-            No replays yet. Select an event and choose Replay to send it to an endpoint.
-          </p>
+          <p className="muted">No replays yet. Select a request, then choose Replay.</p>
         ) : (
-          replays.jobs.map((job) => (
-            <div
-              key={job.id}
-              data-testid={`replay-${job.id}`}
-              title={job.lastResponsePreview ?? undefined}
-              style={{
-                display: 'grid',
-                gridTemplateColumns: '48px 130px 44px 56px minmax(0, 1fr) minmax(0, 1.2fr)',
-                gap: 8,
-                padding: '6px 12px',
-                borderBottom: '1px solid #1f1f1f',
-              }}
-            >
-              <span style={{ color: '#9ca3af' }}>#{job.id}</span>
-              <span style={{ color: STATUS_VIEW[job.status].color }}>
-                {STATUS_VIEW[job.status].label}
-              </span>
-              <span>
-                {job.attemptCount}/{job.maxAttempts}
-              </span>
-              <strong>{job.method}</strong>
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {job.targetUrl}
-              </span>
-              <span style={{ color: '#9ca3af', overflowWrap: 'anywhere' }}>
-                {describeResult(job, now, isPaused)}
-              </span>
-            </div>
-          ))
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Replay</th>
+                <th scope="col">Status</th>
+                <th scope="col">Target</th>
+                <th scope="col">Tries</th>
+                <th scope="col">Result</th>
+                <th scope="col">
+                  <span className="hidden">Original request</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {replays.jobs.map((job) => (
+                <tr key={job.id} data-testid={`replay-${job.id}`}>
+                  <td className="muted">{job.id}</td>
+                  <td>
+                    <Status status={job.status} />
+                  </td>
+                  <td className="target">
+                    <span className="method">{job.method}</span> {job.targetUrl}
+                  </td>
+                  <td>
+                    {job.attemptCount} of {job.maxAttempts}
+                  </td>
+                  <td>
+                    {describeResult(job, now, isPaused)}
+                    {job.lastResponsePreview && (
+                      <code className="preview" title={job.lastResponsePreview}>
+                        {job.lastResponsePreview}
+                      </code>
+                    )}
+                  </td>
+                  <td>
+                    {job.sourceEventId !== null && (
+                      <button
+                        className="link"
+                        onClick={() => onOpenRequest(job.sourceEventId as number)}
+                      >
+                        Open request {job.sourceEventId}
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         )}
       </div>
     </section>

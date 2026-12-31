@@ -1,6 +1,7 @@
-import { useState, type CSSProperties, type JSX } from 'react';
+import { useState, type JSX } from 'react';
 import { IPC_INVOKE } from '../../../shared/ipc-channels';
 import type { EventPayloadDetail } from '../../../shared/types';
+import { toMessage } from '../format';
 
 interface ReplayFormProps {
   event: EventPayloadDetail;
@@ -8,19 +9,6 @@ interface ReplayFormProps {
   lastTargetUrl: string | null;
   onQueued: (targetUrl: string) => void;
 }
-
-const fieldStyle: CSSProperties = {
-  display: 'block',
-  width: '100%',
-  marginTop: 4,
-  padding: 8,
-  background: '#1e1e1e',
-  color: '#eee',
-  border: '1px solid #333',
-  borderRadius: 4,
-  fontFamily: 'monospace',
-  fontSize: 12,
-};
 
 function parseHeaders(text: string): Record<string, string> {
   let parsed: unknown;
@@ -40,22 +28,19 @@ function parseHeaders(text: string): Record<string, string> {
   return parsed as Record<string, string>;
 }
 
-function toMessage(err: unknown): string {
-  const message = err instanceof Error ? err.message : String(err);
-  // Electron wraps errors from the main process in "Error invoking remote method '...': Error: "
-  return message.replace(/^Error invoking remote method '[^']*': (Error: )?/, '');
-}
-
 export function ReplayForm({ event, lastTargetUrl, onQueued }: ReplayFormProps): JSX.Element {
+  const originalHeaders = JSON.stringify(event.headers, null, 2);
+  const originalBody = event.rawBody ?? '';
   const [targetUrl, setTargetUrl] = useState(lastTargetUrl ?? `http://localhost:3000${event.path}`);
-  const [headersText, setHeadersText] = useState(() => JSON.stringify(event.headers, null, 2));
-  const [body, setBody] = useState(event.rawBody ?? '');
+  const [headersText, setHeadersText] = useState(originalHeaders);
+  const [body, setBody] = useState(originalBody);
   const [isSending, setIsSending] = useState(false);
-  const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [message, setMessage] = useState<{ kind: 'ok' | 'fail'; text: string } | null>(null);
+  const isEdited = headersText !== originalHeaders || body !== originalBody;
 
   if (event.isTruncated) {
     return (
-      <p style={{ color: '#f59e0b' }}>
+      <p className="message wait">
         This body was cut at 512 KB when it was captured, so it can&apos;t be replayed accurately.
       </p>
     );
@@ -72,10 +57,10 @@ export function ReplayForm({ event, lastTargetUrl, onQueued }: ReplayFormProps):
         headers: parseHeaders(headersText),
         body: body === '' ? null : body,
       });
-      setMessage({ kind: 'ok', text: `Queued as replay #${job.id}` });
+      setMessage({ kind: 'ok', text: `Replay ${job.id} added to the queue` });
       onQueued(job.targetUrl);
     } catch (err) {
-      setMessage({ kind: 'error', text: toMessage(err) });
+      setMessage({ kind: 'fail', text: toMessage(err) });
     } finally {
       setIsSending(false);
     }
@@ -83,49 +68,65 @@ export function ReplayForm({ event, lastTargetUrl, onQueued }: ReplayFormProps):
 
   return (
     <form
+      className="replay"
       onSubmit={(submitEvent) => {
         submitEvent.preventDefault();
         void submit();
       }}
-      style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
     >
-      <label>
-        Target URL
+      <label htmlFor="replay-target">Target URL</label>
+      <div className="replay-target">
         <input
+          id="replay-target"
+          className="field code"
           value={targetUrl}
           onChange={(change) => setTargetUrl(change.target.value)}
           spellCheck={false}
-          style={fieldStyle}
         />
-      </label>
-      <label>
-        Replay headers
-        <textarea
-          value={headersText}
-          onChange={(change) => setHeadersText(change.target.value)}
-          rows={6}
-          spellCheck={false}
-          style={fieldStyle}
-        />
-      </label>
-      <label>
-        Replay body
-        <textarea
-          value={body}
-          onChange={(change) => setBody(change.target.value)}
-          rows={6}
-          spellCheck={false}
-          style={fieldStyle}
-        />
-      </label>
-      <button type="submit" disabled={isSending} style={{ padding: '6px 12px', cursor: 'pointer' }}>
-        {isSending ? 'Queuing...' : 'Send replay'}
-      </button>
-      {message && (
-        <p role="status" style={{ color: message.kind === 'ok' ? '#4ade80' : '#f87171' }}>
-          {message.text}
-        </p>
-      )}
+        <button type="submit" className="button primary" disabled={isSending}>
+          Replay
+        </button>
+      </div>
+      <p role="status" className={`message ${message?.kind ?? ''}`}>
+        {message?.text}
+      </p>
+      <details>
+        <summary>
+          Edit before replaying
+          {isEdited && <span className="count">Edited</span>}
+        </summary>
+        <label>
+          Headers to send
+          <textarea
+            className="field code"
+            value={headersText}
+            onChange={(change) => setHeadersText(change.target.value)}
+            rows={6}
+            spellCheck={false}
+          />
+        </label>
+        <label>
+          Body to send
+          <textarea
+            className="field code"
+            value={body}
+            onChange={(change) => setBody(change.target.value)}
+            rows={6}
+            spellCheck={false}
+          />
+        </label>
+        <button
+          type="button"
+          className="button"
+          disabled={!isEdited}
+          onClick={() => {
+            setHeadersText(originalHeaders);
+            setBody(originalBody);
+          }}
+        >
+          Restore original
+        </button>
+      </details>
     </form>
   );
 }

@@ -78,6 +78,7 @@ Measured on 29 December 2026 with the built app on Windows 11, an Intel Core i5-
 - Every webhook HookPulse answered was stored, in all five runs.
 - In run 2, one request timed out (`ETIMEDOUT`) and never got an answer. The cause was not found. Later tests that sent traffic from Docker and from Windows at once showed one source stalling while the other stayed fast, which points to the network layer rather than the app.
 - Frame rates are averages. While scrolling, 95% of frames took 21 ms or less, so single frames do drop below 60 fps.
+- These five runs used the first version of the UI. After the redesign, one run on 31 December 2026 stored all 6,000 webhooks with no UI task over 50 ms. The display was set to 60 Hz that day, and the frame rate stayed at that limit: 60 fps on the live log and 59.7 fps while scrolling.
 - One shorter run at 30,000 a minute for 20 seconds stored all 10,000 webhooks.
 
 **Replay: 200 jobs sent to an endpoint that is down for 5 seconds, run twice**
@@ -86,7 +87,7 @@ Both times all 200 were delivered exactly once, about 8 seconds after the endpoi
 
 ## Known limits
 
-- The log shows the newest 5,000 events. Older ones stay in SQLite but cannot be scrolled to yet.
+- The log shows up to 5,000 events. Search covers all stored events, so it can find older ones.
 - Bodies are stored as UTF-8 text, so binary bodies are not preserved exactly.
 - Bodies over 512 KB are cut, and the UI does not offer to replay them.
 - With four jobs in flight, replays can arrive in a different order from the original webhooks.
