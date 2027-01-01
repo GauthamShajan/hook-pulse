@@ -97,11 +97,13 @@ test('loads older requests on demand', async ({ app }) => {
   const list = app.page.getByRole('listbox');
   await list.focus();
   await app.page.keyboard.press('End');
-  await app.page.getByRole('button', { name: 'Load older requests' }).click();
+  const loadOlder = app.page.getByRole('button', { name: 'Load older requests' });
+  await loadOlder.click();
+  // The button goes away once the last page is in the list; before that, End stops at a newer row
+  await expect(loadOlder).toHaveCount(0);
   await list.focus();
   await app.page.keyboard.press('End');
   await expect(requestRows(app.page, { selected: true })).toContainText('/oldest');
-  await expect(app.page.getByRole('button', { name: 'Load older requests' })).toHaveCount(0);
 });
 
 test('can be used from the keyboard', async ({ app }) => {
