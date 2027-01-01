@@ -31,6 +31,8 @@ export interface RequestLog {
   /** Pauses the log while the user reads further down, so rows do not move under the pointer */
   onScrolled: (scrollTop: number) => void;
   addLive: (batch: EventSummary[]) => void;
+  /** Empties the log after "Delete all", then loads whatever has arrived since */
+  clear: () => void;
 }
 
 export function useRequestLog(onError: (message: string) => void): RequestLog {
@@ -110,6 +112,11 @@ export function useRequestLog(onError: (message: string) => void): RequestLog {
     [loadNewest, setPaused]
   );
 
+  const clear = useCallback(() => {
+    setQuery(NO_FILTER);
+    setRequests([]);
+  }, [setQuery]);
+
   const addLive = useCallback((batch: EventSummary[]) => {
     const incoming = batch.filter((event) => matchesQuery(event, queryRef.current)).reverse();
     if (incoming.length === 0) return;
@@ -160,5 +167,6 @@ export function useRequestLog(onError: (message: string) => void): RequestLog {
     resume,
     onScrolled,
     addLive,
+    clear,
   };
 }

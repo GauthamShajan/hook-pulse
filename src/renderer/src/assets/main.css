@@ -124,6 +124,15 @@ pre,
 .button.primary:hover {
   background: color-mix(in srgb, var(--accent) 88%, var(--text));
 }
+.button.danger {
+  border-color: var(--fail);
+  background: var(--fail);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+.button.danger:hover {
+  background: color-mix(in srgb, var(--fail) 88%, var(--text));
+}
 .button:disabled {
   opacity: 0.55;
   cursor: default;
@@ -247,6 +256,8 @@ main {
 
 .toolbar {
   display: flex;
+  /* In the smallest window, the last button moves to a second line */
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   padding: 10px 16px;
@@ -456,6 +467,33 @@ main {
   font-family: var(--code);
   font-size: 13px;
   overflow-wrap: anywhere;
+}
+
+/* Confirmation */
+
+.dialog {
+  width: min(460px, calc(100vw - 32px));
+  margin: auto;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+}
+.dialog::backdrop {
+  background: rgb(0 0 0 / 50%);
+}
+.dialog h2 {
+  font-size: 17px;
+}
+.dialog p {
+  margin-top: 10px;
+}
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 20px;
 }
 
 /* Replay queue */

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
 import { IPC_INVOKE, IPC_PUSH } from '../../shared/ipc-channels';
 import type { EventSummary, StreamStats, WorkerStatus } from '../../shared/types';
+import { ConfirmDialog } from './components/ConfirmDialog';
 import { CopyButton } from './components/CopyButton';
 import { EmptyLog } from './components/EmptyLog';
 import { PayloadInspector } from './components/PayloadInspector';
@@ -33,6 +34,7 @@ export default function App(): JSX.Element {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isReplayPanelOpen, setIsReplayPanelOpen] = useState(false);
+  const [confirming, setConfirming] = useState<'everything' | 'replays' | null>(null);
   const [lastTargetUrl, setLastTargetUrl] = useState(() => localStorage.getItem(LAST_TARGET_KEY));
   const { replays, error: replayError, refresh: refreshReplays } = useReplayJobs();
   const log = useRequestLog(setError);
@@ -66,6 +68,13 @@ export default function App(): JSX.Element {
     return () => window.removeEventListener('keydown', focusSearch);
   }, []);
 
+  const forgetDeletedData = (): void => {
+    setSelectedId(null);
+    setStats((previous) => ({ ...previous, storedCount: 0 }));
+    log.clear();
+    refreshReplays();
+  };
+
   const connectionState = useEventStream({
     wsPort: workerStatus?.wsPort ?? null,
     onWelcome: (status) => {
@@ -85,6 +94,8 @@ export default function App(): JSX.Element {
     onRetentionPruned: (_deletedCount, storedCount) => {
       setStats((previous) => ({ ...previous, storedCount }));
     },
+    // Arrives in order with the live requests, so none from before the deletion can slip in after it
+    onDataCleared: forgetDeletedData,
   });
 
   const resumeLog = (): void => {
@@ -104,6 +115,23 @@ export default function App(): JSX.Element {
       .then(applyStatus)
       .catch((err: unknown) => setError(toMessage(err)));
   };
+
+  const deleteAll = async (): Promise<void> => {
+    const status = await window.hookpulse.invoke(IPC_INVOKE.DATA_DELETE_ALL);
+    // Normally done already by the live stream, which may be reconnecting
+    forgetDeletedData();
+    applyStatus(status);
+  };
+
+  const deleteReplay = (id: number): void => {
+    window.hookpulse
+      .invoke(IPC_INVOKE.REPLAY_DELETE, { id })
+      .catch((err: unknown) => setError(toMessage(err)))
+      .finally(refreshReplays);
+  };
+
+  const deleteAllReplays = (): Promise<void> =>
+    window.hookpulse.invoke(IPC_INVOKE.REPLAY_DELETE_ALL).finally(refreshReplays);
 
   const handleReplayQueued = (targetUrl: string): void => {
     localStorage.setItem(LAST_TARGET_KEY, targetUrl);
@@ -186,6 +214,13 @@ export default function App(): JSX.Element {
             </select>
             <span className="stored">{stats.storedCount.toLocaleString()} stored</span>
             <button
+              className="button"
+              disabled={workerStatus === null}
+              onClick={() => setConfirming('everything')}
+            >
+              Delete all
+            </button>
+            <button
               className={log.isPaused ? 'button primary' : 'button'}
               onClick={log.isPaused ? resumeLog : log.pause}
             >
@@ -238,8 +273,39 @@ export default function App(): JSX.Element {
           isPaused={workerStatus?.isForwardingPaused ?? false}
           onTogglePause={toggleSending}
           onOpenRequest={setSelectedId}
+          onDelete={deleteReplay}
+          onDeleteAll={() => setConfirming('replays')}
           onClose={() => setIsReplayPanelOpen(false)}
         />
+      )}
+
+      {confirming === 'everything' && (
+        <ConfirmDialog
+          title="Delete all saved data?"
+          confirmLabel="Delete everything"
+          onConfirm={deleteAll}
+          onClose={() => setConfirming(null)}
+        >
+          <p>
+            This deletes {plural(stats.storedCount, 'saved request')} and every replay, including
+            their headers and bodies. It cannot be undone.
+          </p>
+          <p>Replays still waiting to be sent are deleted too, so they will not be sent.</p>
+        </ConfirmDialog>
+      )}
+      {confirming === 'replays' && (
+        <ConfirmDialog
+          title="Delete all replays?"
+          confirmLabel="Delete replays"
+          onConfirm={deleteAllReplays}
+          onClose={() => setConfirming(null)}
+        >
+          <p>
+            This deletes every replay, including its headers and body. It cannot be undone. Your
+            saved requests are kept.
+          </p>
+          <p>Replays still waiting to be sent are deleted too, so they will not be sent.</p>
+        </ConfirmDialog>
       )}
     </div>
   );

@@ -52,6 +52,28 @@ PENDING ──► IN_FLIGHT ──► DELIVERED     2xx answer
 
 **Delivery is at-least-once.** If the endpoint processes a request but the app stops before saving the answer, the webhook is sent again. Exactly-once delivery is not possible over HTTP without the receiver's help, so every replay carries an `x-hookpulse-replay-id` header that receivers can use to ignore repeats.
 
+## Deleting data
+
+Code: [`src/worker/db/client.ts`](src/worker/db/client.ts)
+
+**Delete all** removes every row from the three tables in one transaction. That includes replays that are waiting, because each one holds its own copy of the headers and body. Requests that are open at that moment are aborted, but the endpoint may already have received them.
+
+**Delete** and **Delete all replays** in the Replays list remove rows from `replay_queue` only, and abort those replays if they are being sent.
+
+**Deleting rows is not enough.** By default SQLite only marks their space as free, so the text stays readable in the file. Three steps deal with that:
+
+1. `secure_delete` is always on, so SQLite overwrites text with zeros when it is deleted or replaced. This covers automatic pruning too.
+2. After a deletion, `wal_checkpoint(TRUNCATE)` moves the changes into the main file and empties the `-wal` file, which holds copies of recent writes.
+3. **Delete all** also runs `VACUUM`, which rebuilds the file without its free space. This makes the file small again and removes text left by older versions, which did not use `secure_delete`. Deleting replays skips this step, because rebuilding a 617 MB database with its webhooks still in it took 16 to 20 seconds, and nothing can be captured meanwhile.
+
+None of this can promise that recovery tools find nothing on the disk itself.
+
+If the app is closed halfway through **Delete all**, the next start finds no rows and finishes the cleaning.
+
+**Cost.** With 50,000 stored webhooks, **Delete all** took about 2 seconds for a 207 MB database and 7 seconds for 617 MB. Requests sent during that time wait for their answer.
+
+**Replay numbers are never reused.** Receivers can use `x-hookpulse-replay-id` to ignore repeats, so starting again at 1 could make them ignore a new replay. `replay_queue` uses `AUTOINCREMENT` for this reason.
+
 ## Security
 
 - The sink and the WebSocket server listen on `127.0.0.1` only.

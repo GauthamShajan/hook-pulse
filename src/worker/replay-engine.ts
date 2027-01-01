@@ -202,7 +202,7 @@ type AttemptResult = Pick<
 type DeliveryOutcome =
   | { kind: 'ANSWERED'; ok: boolean; result: AttemptResult }
   | { kind: 'UNREACHABLE'; retryable: boolean; result: AttemptResult }
-  | { kind: 'SHUTDOWN' };
+  | { kind: 'STOPPED' };
 
 export interface ReplayEngineOptions extends Partial<BackoffOptions> {
   db: HookpulseDb;
@@ -242,7 +242,7 @@ export class ReplayEngine {
   private readonly random: () => number;
   private readonly fetchImpl: typeof globalThis.fetch;
 
-  private readonly inFlight = new Map<number, Promise<void>>();
+  private readonly inFlight = new Map<number, { done: Promise<void>; cancel: AbortController }>();
   private readonly shutdownController = new AbortController();
   private timer: NodeJS.Timeout | null = null;
   private running = false;
@@ -276,7 +276,7 @@ export class ReplayEngine {
     this.running = false;
     this.clearTimer();
     this.shutdownController.abort();
-    await Promise.all(this.inFlight.values());
+    await Promise.all([...this.inFlight.values()].map(({ done }) => done));
   }
 
   /** While paused, new jobs pile up as PENDING/BACKOFF. Requests already sent are left to finish. */
@@ -287,6 +287,25 @@ export class ReplayEngine {
     } else {
       this.pump();
     }
+  }
+
+  /** Deletes one job, whatever its status. A job that is already gone is not an error. */
+  public deleteJob(id: number): void {
+    this.db.delete(replayQueue).where(eq(replayQueue.id, id)).run();
+    this.inFlight.get(id)?.cancel.abort();
+  }
+
+  public deleteAllJobs(): void {
+    this.db.delete(replayQueue).run();
+    this.cancelOpenRequests();
+  }
+
+  /**
+   * Call after deleting jobs. Their open requests are aborted, and since their rows are gone there is
+   * no result to save and nothing to retry. The endpoint may already have received them.
+   */
+  public cancelOpenRequests(): void {
+    for (const { cancel } of this.inFlight.values()) cancel.abort();
   }
 
   public get isPaused(): boolean {
@@ -375,11 +394,12 @@ export class ReplayEngine {
     if (free > 0) {
       for (const row of this.claimDue(free)) {
         this.publish(row.id);
-        const run = this.deliver(row).finally(() => {
+        const cancel = new AbortController();
+        const done = this.deliver(row, cancel.signal).finally(() => {
           this.inFlight.delete(row.id);
           this.pump();
         });
-        this.inFlight.set(row.id, run);
+        this.inFlight.set(row.id, { done, cancel });
       }
     }
 
@@ -441,8 +461,8 @@ export class ReplayEngine {
   }
 
   /** Sending and recording are separate steps, so a failed write can never look like a failed send. */
-  private async deliver(row: ReplayRow): Promise<void> {
-    const outcome = await this.send(row);
+  private async deliver(row: ReplayRow, cancelled: AbortSignal): Promise<void> {
+    const outcome = await this.send(row, cancelled);
     try {
       this.record(row, outcome);
     } catch (err) {
@@ -451,10 +471,11 @@ export class ReplayEngine {
     }
   }
 
-  private async send(row: ReplayRow): Promise<DeliveryOutcome> {
+  private async send(row: ReplayRow, cancelled: AbortSignal): Promise<DeliveryOutcome> {
     const startedAt = performance.now();
     const elapsed = (): number => Math.round(performance.now() - startedAt);
     const timeout = AbortSignal.timeout(this.timeoutMs);
+    const stopped = AbortSignal.any([this.shutdownController.signal, cancelled]);
 
     try {
       const response = await this.fetchImpl(row.targetUrl, {
@@ -463,7 +484,7 @@ export class ReplayEngine {
         body: row.body,
         // Following a redirect could send the payload and its headers somewhere unexpected
         redirect: 'manual',
-        signal: AbortSignal.any([timeout, this.shutdownController.signal]),
+        signal: AbortSignal.any([timeout, stopped]),
       });
       const body = await readBoundedText(response, this.maxResponseBytes);
 
@@ -479,7 +500,7 @@ export class ReplayEngine {
         },
       };
     } catch (err) {
-      if (this.shutdownController.signal.aborted) return { kind: 'SHUTDOWN' };
+      if (stopped.aborted) return { kind: 'STOPPED' };
       const blockedPort = isBlockedPort(err);
       let lastError = describeError(err);
       if (timeout.aborted) lastError = `No answer within ${this.timeoutMs} ms`;
@@ -500,8 +521,9 @@ export class ReplayEngine {
   }
 
   private record(row: ReplayRow, outcome: DeliveryOutcome): void {
-    if (outcome.kind === 'SHUTDOWN') {
-      // We cut this one off ourselves, so the attempt does not count against the job
+    if (outcome.kind === 'STOPPED') {
+      // We cut this one off ourselves, so the attempt does not count against the job. If the job
+      // was deleted, its row no longer exists and this changes nothing.
       this.transition(row.id, {
         status: 'BACKOFF',
         attemptCount: row.attemptCount - 1,

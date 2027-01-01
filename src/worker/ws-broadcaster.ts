@@ -93,6 +93,11 @@ export class WsBroadcaster {
     });
   }
 
+  public broadcastCleared(): void {
+    this.latestStoredCount = 0;
+    this.broadcast({ type: 'DATA_CLEARED' });
+  }
+
   public broadcastReplay(job: ReplayJobSummary): void {
     this.broadcast({ type: 'REPLAY_UPDATED', job });
   }
