@@ -101,7 +101,22 @@ Measured on 29 December 2026 with the built app on Windows 11, an Intel Core i5-
 - In run 2, one request timed out (`ETIMEDOUT`) and never got an answer. The cause was not found. Later tests that sent traffic from Docker and from Windows at once showed one source stalling while the other stayed fast, which points to the network layer rather than the app.
 - Frame rates are averages. While scrolling, 95% of frames took 21 ms or less, so single frames do drop below 60 fps.
 - These five runs used the first version of the UI. After the redesign, one run on 31 December 2026 stored all 6,000 webhooks with no UI task over 50 ms. The display was set to 60 Hz that day, and the frame rate stayed at that limit: 60 fps on the live log and 59.7 fps while scrolling.
+- Five runs on 2 January 2027, after "Delete all" and `secure_delete` were added, also stored all 6,000 webhooks each, with a p99 answer time of 3.4 to 20 ms and no UI task over 50 ms. The display was at 60 Hz. One frame in the first run took 833 ms. The cause was not found, and it did not happen again in the other four.
 - One shorter run at 30,000 a minute for 20 seconds stored all 10,000 webhooks.
+
+**Capture while pruning: the same traffic with 60,000 webhooks already stored, run twice each**
+
+The runs above never reach the 50,000-event limit, so they do not prune. These runs, on 2 January 2027, pruned the whole time. They used a temporary test that is not part of `npm run test:load`.
+
+| Stored body size | Pruning step | p99 answer time | Slowest answer |
+| :-- | :-- | --: | --: |
+| 0.7 KB | 1,000 every 5 s | 17 / 8 ms | 151 / 181 ms |
+| 0.7 KB | 50 every 250 ms | 4 / 26 ms | 38 / 235 ms |
+| 10 KB | 1,000 every 5 s | 1,640 / 543 ms | 1,892 / 1,126 ms |
+| 10 KB | 50 every 250 ms | 43 / 9 ms | 184 / 128 ms |
+
+- Every webhook was stored in all eight runs.
+- A prune blocks the worker, so webhooks that arrive during one wait for it to finish. `secure_delete` makes each deletion slower because the old text is overwritten. HookPulse therefore prunes in small, frequent steps (the 50 every 250 ms rows).
 
 **Replay: 200 jobs sent to an endpoint that is down for 5 seconds, run twice**
 
@@ -114,5 +129,5 @@ Both times all 200 were delivered exactly once, about 8 seconds after the endpoi
 - Bodies over 512 KB are cut, and the UI does not offer to replay them.
 - With four jobs in flight, replays can arrive in a different order from the original webhooks.
 - `fetch` blocks some ports, such as 6000 and 6667. Replays to them fail at once with an explanation.
-- Pruning removes at most 1,000 events every 5 seconds, so above 12,000 webhooks a minute the store grows past 50,000 until traffic slows down.
+- Pruning removes at most 50 events every 250 ms, so above 12,000 webhooks a minute the store grows past 50,000 until traffic slows down.
 - "Pause sending" is not remembered after a restart.
