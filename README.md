@@ -14,7 +14,7 @@ Here the endpoint is down, so the replay waits before trying again. Once the end
 
 ## Why HookPulse?
 
-Cloud webhook bins (`Webhook.site`, `Hookdeck`) send sensitive staging payloads over the public internet and stall when connectivity drops. Session-based CLI proxies (`ngrok`) hold traffic in volatile memory and lack persistent filtering or batch replay.
+Cloud webhook bins (`Webhook.site`, `Hookdeck`) send sensitive staging payloads over the public internet and stall when connectivity drops. `ngrok` can replay and edit requests too. Its online dashboard can [store full requests](https://ngrok.com/docs/obs/traffic-inspection/http-requests), but on ngrok's servers, cut off at 10 KB, and for 24 hours on the free plan.
 
 HookPulse bridges that gap as a single lightweight desktop binary:
 * **Zero-Cloud Privacy:** All captured headers, raw bodies (text bodies are kept unparsed, so HMAC-SHA256 signatures still verify), and replay queues remain strictly on your local disk.
@@ -127,6 +127,18 @@ Tests use their own ports and a temporary database. To run a second copy of the 
 
 ---
 
+## Privacy
+
+HookPulse is a testing tool, so use test data.
+
+- Captured webhooks are saved in `hookpulse.db` in the app's data folder (`%APPDATA%\hook-pulse` on Windows). HookPulse sends them only to the target URLs you replay to.
+- **They are not encrypted.** Anyone who can open that file can read them.
+- The newest 50,000 webhooks are kept and older ones are deleted automatically. A webhook you replay also keeps its own copy in the replay list, which is not deleted.
+- HookPulse listens only on your own computer (`127.0.0.1`). To receive webhooks from a service on the internet you need a tunnel such as `ngrok`, and the webhooks then pass through that service too.
+- Editing a signed webhook breaks its signature, so your code may reject it.
+
+---
+
 ## Roadmap
 
 - [x] **Day 1:** Project scaffold, architectural specification, native SQLite ABI setup, and `contextIsolation` preload boundary
@@ -135,3 +147,9 @@ Tests use their own ports and a temporary database. To run a second copy of the 
 - [x] **Day 6–7:** 60fps virtualized event log (`@tanstack/react-virtual`), Auto-Pause on Scroll UX, and lazy IPC payload inspector
 - [x] **Day 8–9:** Request editor + offline replay queue (`PENDING -> IN_FLIGHT -> BACKOFF -> DELIVERED`)
 - [x] **Day 10–13:** Docker 6k req/min load generator, Vitest + Playwright E2E suite, GitHub Actions CI, and benchmark docs
+
+---
+
+## License
+
+[MIT](LICENSE) © Gautham Shajan
