@@ -133,7 +133,9 @@ HookPulse is a testing tool, so use test data.
 
 - Captured webhooks are saved in `hookpulse.db` in the app's data folder (`%APPDATA%\hook-pulse` on Windows). HookPulse sends them only to the target URLs you replay to.
 - **They are not encrypted.** Anyone who can open that file can read them.
-- The newest 50,000 webhooks are kept and older ones are deleted automatically. A webhook you replay also keeps its own copy in the replay list, which is not deleted.
+- The newest 50,000 webhooks are kept and older ones are deleted automatically. A webhook you replay also keeps its own copy in the replay list, which holds the newest 1,000 finished replays.
+- **Delete all** erases every saved webhook and every replay. In the Replays list, **Delete** erases one replay and **Delete all replays** erases the whole list; both keep your saved webhooks. None of these can be undone, and a deleted replay that was still waiting will not be sent.
+- Deleted text is also removed from the database file, so it can't be read from there. Text that an older version of HookPulse left in the file is removed by **Delete all**. Backups and other copies of the file are not touched, and the replay form still remembers the last target URL.
 - HookPulse listens only on your own computer (`127.0.0.1`). To receive webhooks from a service on the internet you need a tunnel such as `ngrok`, and the webhooks then pass through that service too.
 - Editing a signed webhook breaks its signature, so your code may reject it.
 

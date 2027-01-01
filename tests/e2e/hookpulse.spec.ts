@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { WebSocket } from 'ws';
 import { createEndpoint, test, type HookPulseApp } from './app';
@@ -176,6 +179,107 @@ test('finishes queued replays after the app is closed and reopened', async ({ ap
   } finally {
     await endpoint.stop();
   }
+});
+
+test('deletes all saved data, on screen and on disk', async ({ app }) => {
+  const filesWithBody = (): string[] =>
+    ['hookpulse.db', 'hookpulse.db-wal'].filter((name) =>
+      fs.readFileSync(path.join(app.userData, name)).includes('payment.captured')
+    );
+  const endpoint = await createEndpoint();
+  try {
+    await sendWebhook(app);
+    await replayFirstEvent(app.page, endpoint.url);
+    await expect(app.page.getByTestId('replay-1')).toContainText('Waiting to retry');
+    expect(filesWithBody()).not.toEqual([]);
+
+    const open = app.page.getByRole('button', { name: 'Delete all', exact: true });
+    const dialog = app.page.getByRole('dialog', { name: 'Delete all saved data?' });
+    await open.click();
+    await expect(dialog).toContainText('It cannot be undone');
+    await expect(dialog).toContainText('Replays still waiting to be sent are deleted too');
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await app.page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(open).toBeFocused();
+    await expect(app.page.getByText('1 stored')).toBeVisible();
+
+    await open.click();
+    await dialog.getByRole('button', { name: 'Delete everything' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(app.page.getByText('0 stored')).toBeVisible();
+    await expect(app.page.getByRole('heading', { name: 'No requests yet' })).toBeVisible();
+    await expect(app.page.getByRole('heading', { name: 'Request 1' })).toHaveCount(0);
+    await expect(app.page.getByText('No replays yet')).toBeVisible();
+    expect(filesWithBody()).toEqual([]);
+
+    // The deleted replay was due within a second of its first try
+    await endpoint.start();
+    await app.page.waitForTimeout(2_500);
+    expect(endpoint.received).toHaveLength(0);
+
+    await sendWebhook(app, '/after-deleting');
+    await expect(requestRows(app.page)).toHaveCount(1);
+    await app.restart();
+    await expect(requestRows(app.page)).toHaveCount(1);
+    await expect(requestRows(app.page)).toContainText('/after-deleting');
+  } finally {
+    await endpoint.stop();
+  }
+});
+
+test('deletes one replay, then all replays, and keeps the requests', async ({ app }) => {
+  const endpoint = await createEndpoint();
+  try {
+    await sendWebhook(app);
+    await replayFirstEvent(app.page, endpoint.url);
+    const replayButton = app.page.getByRole('button', { name: 'Replay', exact: true });
+    for (const id of [2, 3]) {
+      await replayButton.click();
+      await expect(app.page.getByTestId(`replay-${id}`)).toContainText('Waiting to retry');
+    }
+
+    await app.page.getByRole('button', { name: 'Delete replay 2' }).click();
+    await expect(app.page.getByTestId('replay-2')).toHaveCount(0);
+    await expect(app.page.getByTestId('replay-1')).toBeVisible();
+    await expect(app.page.getByTestId('replay-3')).toBeVisible();
+
+    await app.page.getByRole('button', { name: 'Delete all replays' }).click();
+    const dialog = app.page.getByRole('dialog', { name: 'Delete all replays?' });
+    await expect(dialog).toContainText('It cannot be undone');
+    await expect(dialog).toContainText('Your saved requests are kept');
+    await dialog.getByRole('button', { name: 'Delete replays' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(app.page.getByText('No replays yet')).toBeVisible();
+    await expect(app.page.getByRole('button', { name: 'Delete all replays' })).toBeDisabled();
+    await expect(app.page.getByText('1 stored')).toBeVisible();
+
+    await endpoint.start();
+    await app.page.waitForTimeout(2_500);
+    expect(endpoint.received).toHaveLength(0);
+
+    // A new replay still works and does not reuse a number
+    await replayButton.click();
+    await expect(app.page.getByTestId('replay-4')).toContainText('Delivered');
+    expect(endpoint.received).toHaveLength(1);
+  } finally {
+    await endpoint.stop();
+  }
+});
+
+test('finishes cleaning the file if the app was closed during a deletion', async ({ app }) => {
+  const db = path.join(app.userData, 'hookpulse.db');
+  await sendWebhook(app);
+  await expect(app.page.getByText('1 stored')).toBeVisible();
+  await app.restart({
+    whileClosed: () => {
+      const sqlite = new DatabaseSync(db);
+      sqlite.exec('DELETE FROM event_payloads; DELETE FROM captured_events;');
+      sqlite.close();
+      expect(fs.readFileSync(db).includes('payment.captured')).toBe(true);
+    },
+  });
+  expect(fs.readFileSync(db).includes('payment.captured')).toBe(false);
 });
 
 test('explains what is wrong with a replay it cannot send', async ({ app }) => {

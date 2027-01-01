@@ -13,7 +13,14 @@ import type {
   WorkerInitConfig,
   WorkerToMainMessage,
 } from '../shared/worker-protocol';
-import { createDbClient, type DbHandle } from './db/client';
+import {
+  createDbClient,
+  deleteAllRows,
+  emptyWal,
+  isEmpty,
+  wipeDeletedData,
+  type DbHandle,
+} from './db/client';
 import { capturedEvents, eventPayloads, replayQueue } from './db/schema';
 import { createHttpSink } from './http-sink';
 import { BatchWriter } from './batch-writer';
@@ -167,6 +174,31 @@ function requireReplayEngine(): ReplayEngine {
   return replayEngine;
 }
 
+/** Runs after a deletion, which has already worked. Says so if the files could not be cleaned. */
+function cleanFiles(clean: (sqlite: DbHandle['sqlite']) => void, nextStep: string): void {
+  if (!dbHandle) throw new Error('Database not initialized');
+  try {
+    clean(dbHandle.sqlite);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `Deleted, but the text may still be readable in HookPulse's database files (${reason}). Close any other program that uses them, then ${nextStep}.`,
+      { cause: err }
+    );
+  }
+}
+
+/** Runs without a pause, so no webhook or replay result can be written halfway through. */
+function deleteAllData(): WorkerStatus {
+  if (!dbHandle) throw new Error('Database not initialized');
+  deleteAllRows(dbHandle.db);
+  batchWriter?.discardPending();
+  replayEngine?.cancelOpenRequests();
+  broadcaster?.broadcastCleared();
+  cleanFiles(wipeDeletedData, 'choose Delete all again');
+  return computeStatus();
+}
+
 async function handleRpc(channel: keyof IpcContract, payload: unknown): Promise<unknown> {
   switch (channel) {
     case IPC_INVOKE.WORKER_GET_STATUS:
@@ -179,6 +211,9 @@ async function handleRpc(channel: keyof IpcContract, payload: unknown): Promise<
       sendToMain({ type: 'STATUS', status });
       return status;
     }
+
+    case IPC_INVOKE.DATA_DELETE_ALL:
+      return deleteAllData();
 
     case IPC_INVOKE.EVENTS_GET_PAGE:
       return queryEventPage(payload as EventPageRequest);
@@ -194,6 +229,16 @@ async function handleRpc(channel: keyof IpcContract, payload: unknown): Promise<
     case IPC_INVOKE.REPLAY_LIST:
       return requireReplayEngine().list();
 
+    case IPC_INVOKE.REPLAY_DELETE: {
+      const { id } = payload as { id: number };
+      requireReplayEngine().deleteJob(id);
+      return cleanFiles(emptyWal, 'restart HookPulse');
+    }
+
+    case IPC_INVOKE.REPLAY_DELETE_ALL:
+      requireReplayEngine().deleteAllJobs();
+      return cleanFiles(emptyWal, 'restart HookPulse');
+
     default:
       throw new Error(`Channel not yet implemented in worker: ${String(channel)}`);
   }
@@ -202,6 +247,14 @@ async function handleRpc(channel: keyof IpcContract, payload: unknown): Promise<
 async function initialize(config: WorkerInitConfig): Promise<void> {
   activeConfig = config;
   dbHandle = createDbClient(config.dbPath, config.migrationsFolder);
+  if (isEmpty(dbHandle.db)) {
+    // Finishes a "Delete all" that was cut short by closing the app. Quick, as there are no rows.
+    try {
+      wipeDeletedData(dbHandle.sqlite);
+    } catch (err) {
+      console.error('[HookPulse] Could not clean up the empty database:', err);
+    }
+  }
 
   broadcaster = new WsBroadcaster({
     port: config.wsPort,

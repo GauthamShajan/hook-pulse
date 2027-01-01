@@ -56,6 +56,14 @@ describe('BatchWriter', () => {
     expect(countRows(capturedEvents)).toBe(1);
   });
 
+  it('can forget what is still buffered, for "Delete all"', () => {
+    const writer = new BatchWriter({ db: handle.db });
+    writer.enqueue(makeCapture());
+    writer.discardPending();
+    writer.stop();
+    expect(countRows(capturedEvents)).toBe(0);
+  });
+
   it('saves none of a batch if one of its rows fails', () => {
     const writer = new BatchWriter({ db: handle.db });
     writer.enqueue(makeCapture());

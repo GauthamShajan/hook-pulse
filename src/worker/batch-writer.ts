@@ -141,6 +141,11 @@ export class BatchWriter {
     return committed;
   }
 
+  /** Forgets events that were received but not written yet. */
+  public discardPending(): void {
+    this.queue = [];
+  }
+
   public runPrune(): void {
     const { deletedCount, remainingCount } = pruneRingBuffer(
       this.db,

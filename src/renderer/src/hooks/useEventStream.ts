@@ -17,6 +17,7 @@ export interface UseEventStreamOptions {
   onWelcome?: (status: WorkerStatus) => void;
   onRetentionPruned?: (deletedCount: number, totalStoredCount: number) => void;
   onReplayUpdated?: (job: ReplayJobSummary) => void;
+  onDataCleared?: () => void;
 }
 
 export function useEventStream(options: UseEventStreamOptions): StreamConnectionState {
@@ -70,6 +71,9 @@ export function useEventStream(options: UseEventStreamOptions): StreamConnection
               break;
             case 'REPLAY_UPDATED':
               cb.onReplayUpdated?.(msg.job);
+              break;
+            case 'DATA_CLEARED':
+              cb.onDataCleared?.();
               break;
           }
         } catch (err) {

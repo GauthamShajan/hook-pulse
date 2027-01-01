@@ -1,4 +1,4 @@
-import { useEffect, useState, type JSX } from 'react';
+import { useEffect, useRef, useState, type JSX } from 'react';
 import type { ReplayJobSummary, ReplayListResponse, ReplayStatus } from '../../../shared/types';
 
 interface ReplayPanelProps {
@@ -7,6 +7,8 @@ interface ReplayPanelProps {
   isPaused: boolean;
   onTogglePause: () => void;
   onOpenRequest: (eventId: number) => void;
+  onDelete: (id: number) => void;
+  onDeleteAll: () => void;
   onClose: () => void;
 }
 
@@ -57,9 +59,12 @@ export function ReplayPanel({
   isPaused,
   onTogglePause,
   onOpenRequest,
+  onDelete,
+  onDeleteAll,
   onClose,
 }: ReplayPanelProps): JSX.Element {
   const [now, setNow] = useState(() => Date.now());
+  const listRef = useRef<HTMLDivElement>(null);
   const hasCountdown = replays.counts.BACKOFF > 0;
 
   useEffect(() => {
@@ -80,6 +85,9 @@ export function ReplayPanel({
         <button className={isPaused ? 'button primary' : 'button'} onClick={onTogglePause}>
           {isPaused ? 'Resume sending' : 'Pause sending'}
         </button>
+        <button className="button" disabled={replays.jobs.length === 0} onClick={onDeleteAll}>
+          Delete all replays
+        </button>
         <button className="button" onClick={onClose}>
           Hide
         </button>
@@ -91,7 +99,7 @@ export function ReplayPanel({
         </p>
       )}
 
-      <div className="replays-list">
+      <div ref={listRef} className="replays-list" tabIndex={-1}>
         {replays.jobs.length === 0 ? (
           <p className="muted">No replays yet. Select a request, then choose Replay.</p>
         ) : (
@@ -105,6 +113,9 @@ export function ReplayPanel({
                 <th scope="col">Result</th>
                 <th scope="col">
                   <span className="hidden">Original request</span>
+                </th>
+                <th scope="col">
+                  <span className="hidden">Delete</span>
                 </th>
               </tr>
             </thead>
@@ -138,6 +149,19 @@ export function ReplayPanel({
                         Open request {job.sourceEventId}
                       </button>
                     )}
+                  </td>
+                  <td>
+                    <button
+                      className="link"
+                      aria-label={`Delete replay ${job.id}`}
+                      onClick={() => {
+                        onDelete(job.id);
+                        // This button is about to disappear, so keep the keyboard in the list
+                        listRef.current?.focus();
+                      }}
+                    >
+                      Delete
+                    </button>
                   </td>
                 </tr>
               ))}

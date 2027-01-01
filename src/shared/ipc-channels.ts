@@ -13,6 +13,9 @@ export const IPC_INVOKE = {
   EVENT_GET_DETAIL: 'events:get-detail',
   REPLAY_ENQUEUE: 'replay:enqueue',
   REPLAY_LIST: 'replay:list',
+  REPLAY_DELETE: 'replay:delete',
+  REPLAY_DELETE_ALL: 'replay:delete-all',
+  DATA_DELETE_ALL: 'data:delete-all',
   WORKER_GET_STATUS: 'worker:get-status',
   WORKER_TOGGLE_PAUSE: 'worker:toggle-pause',
 } as const;
@@ -26,6 +29,9 @@ export interface IpcContract {
   [IPC_INVOKE.EVENT_GET_DETAIL]: { req: { id: number }; res: EventPayloadDetail | null };
   [IPC_INVOKE.REPLAY_ENQUEUE]: { req: CreateReplayInput; res: ReplayJobSummary };
   [IPC_INVOKE.REPLAY_LIST]: { req: void; res: ReplayListResponse };
+  [IPC_INVOKE.REPLAY_DELETE]: { req: { id: number }; res: void };
+  [IPC_INVOKE.REPLAY_DELETE_ALL]: { req: void; res: void };
+  [IPC_INVOKE.DATA_DELETE_ALL]: { req: void; res: WorkerStatus };
   [IPC_INVOKE.WORKER_GET_STATUS]: { req: void; res: WorkerStatus };
   [IPC_INVOKE.WORKER_TOGGLE_PAUSE]: { req: { paused: boolean }; res: WorkerStatus };
 }

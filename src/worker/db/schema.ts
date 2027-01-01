@@ -35,7 +35,8 @@ export const eventPayloads = sqliteTable('event_payloads', {
 export const replayQueue = sqliteTable(
   'replay_queue',
   {
-    id: integer('id').primaryKey(),
+    // Receivers use this number to ignore repeats, so it must stay unique even after "Delete all"
+    id: integer('id').primaryKey({ autoIncrement: true }),
     sourceEventId: integer('source_event_id').references(() => capturedEvents.id, {
       onDelete: 'set null',
     }),

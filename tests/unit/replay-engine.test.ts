@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CreateReplayInput, ReplayJobSummary } from '../../src/shared/types';
-import type { DbHandle } from '../../src/worker/db/client';
+import { deleteAllRows, type DbHandle } from '../../src/worker/db/client';
 import { replayQueue } from '../../src/worker/db/schema';
 import {
   computeBackoffMs,
@@ -286,6 +286,63 @@ describe('ReplayEngine', () => {
 
     await replay.stop();
     expect(readRow(id)).toMatchObject({ status: 'BACKOFF', attemptCount: 0 });
+  });
+
+  it('drops waiting and open replays when all data is deleted, then carries on', async () => {
+    const signals: Array<AbortSignal | null | undefined> = [];
+    fetchMock.mockImplementationOnce(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          signals.push(init?.signal);
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+        })
+    );
+    const replay = createEngine({ concurrency: 1 });
+    replay.start();
+    replay.enqueue(INPUT);
+    replay.enqueue(INPUT);
+    expect(replay.list().counts).toMatchObject({ IN_FLIGHT: 1, PENDING: 1 });
+    history = [];
+
+    deleteAllRows(handle.db);
+    replay.cancelOpenRequests();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(signals[0]?.aborted).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(history).toEqual([]);
+    expect(replay.list().jobs).toEqual([]);
+
+    const { id } = replay.enqueue(INPUT);
+    await settle();
+    expect(readRow(id)).toMatchObject({ id: 3, status: 'DELIVERED' });
+  });
+
+  it('deletes one replay and leaves the others alone', async () => {
+    const aborted: string[] = [];
+    fetchMock.mockImplementation(
+      (url, init) =>
+        new Promise((resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            aborted.push(String(url));
+            reject(init.signal?.reason);
+          });
+          setTimeout(() => resolve(new Response('ok')), 1_000);
+        })
+    );
+    const replay = createEngine({ concurrency: 2 });
+    replay.start();
+    const [open, other, waiting] = ['open', 'other', 'waiting'].map((name) =>
+      replay.enqueue({ ...INPUT, targetUrl: `http://localhost:9/${name}` })
+    );
+
+    replay.deleteJob(waiting.id);
+    replay.deleteJob(open.id);
+    replay.deleteJob(open.id);
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(aborted).toEqual(['http://localhost:9/open']);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(replay.list().jobs).toMatchObject([{ id: other.id, status: 'DELIVERED' }]);
   });
 
   it('keeps only the most recent finished jobs', async () => {

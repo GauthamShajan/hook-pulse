@@ -222,4 +222,8 @@ export type WsMessage =
       type: 'RETENTION_PRUNED';
       deletedCount: number;
       totalStoredCount: number;
+    }
+  | {
+      /** Everything was deleted. Event IDs start again at 1, so the UI must forget the old ones. */
+      type: 'DATA_CLEARED';
     };

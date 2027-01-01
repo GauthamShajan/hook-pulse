@@ -25,6 +25,10 @@ function getAllowedOrigins(): string[] {
   return devServerUrl ? ['file://', new URL(devServerUrl).origin] : ['file://'];
 }
 
+const RPC_TIMEOUT_MS = 10_000;
+/** Erasing a very large database takes longer than any other request */
+const DELETE_ALL_TIMEOUT_MS = 5 * 60_000;
+
 interface PendingRpc {
   resolve: (value: unknown) => void;
   reject: (reason: Error) => void;
@@ -119,6 +123,9 @@ export class WorkerManager {
       IPC_INVOKE.EVENT_GET_DETAIL,
       IPC_INVOKE.REPLAY_ENQUEUE,
       IPC_INVOKE.REPLAY_LIST,
+      IPC_INVOKE.REPLAY_DELETE,
+      IPC_INVOKE.REPLAY_DELETE_ALL,
+      IPC_INVOKE.DATA_DELETE_ALL,
       IPC_INVOKE.WORKER_TOGGLE_PAUSE,
     ];
 
@@ -156,12 +163,14 @@ export class WorkerManager {
       return Promise.reject(new Error('HookPulse ingestion worker is not running'));
     }
 
+    const timeoutMs =
+      channel === IPC_INVOKE.DATA_DELETE_ALL ? DELETE_ALL_TIMEOUT_MS : RPC_TIMEOUT_MS;
     const requestId = crypto.randomUUID();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(requestId);
         reject(new Error(`Worker RPC timeout on channel ${String(channel)}`));
-      }, 10_000);
+      }, timeoutMs);
 
       this.pending.set(requestId, {
         resolve: resolve as (v: unknown) => void,

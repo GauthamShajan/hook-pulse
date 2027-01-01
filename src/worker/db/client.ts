@@ -18,6 +18,8 @@ export function createDbClient(dbPath: string, migrationsFolder: string): DbHand
   sqlite.pragma('journal_mode = WAL');
   sqlite.pragma('foreign_keys = ON');
   sqlite.pragma('synchronous = NORMAL');
+  // Overwrites deleted text with zeros. SQLite would otherwise leave it readable in the file.
+  sqlite.pragma('secure_delete = ON');
 
   const db = drizzle(sqlite, { schema });
   migrate(db, { migrationsFolder });
@@ -27,6 +29,37 @@ export function createDbClient(dbPath: string, migrationsFolder: string): DbHand
     db,
     close: () => sqlite.close(),
   };
+}
+
+/** Deletes every webhook and replay. Call `wipeDeletedData` next to clean the files. */
+export function deleteAllRows(db: HookpulseDb): void {
+  db.transaction((tx) => {
+    // Events go last: SQLite searches the tables that point at them for every event it deletes
+    tx.delete(schema.replayQueue).run();
+    tx.delete(schema.eventPayloads).run();
+    tx.delete(schema.capturedEvents).run();
+  });
+}
+
+export function isEmpty(db: HookpulseDb): boolean {
+  return [schema.capturedEvents, schema.replayQueue].every(
+    (table) => db.select({ id: table.id }).from(table).limit(1).all().length === 0
+  );
+}
+
+/**
+ * Rebuilds the file without its free space, which can hold text deleted by versions of the app that
+ * did not use `secure_delete`. Slow while many rows are stored, so only use it on an empty database.
+ */
+export function wipeDeletedData(sqlite: Database.Database): void {
+  sqlite.exec('VACUUM');
+  emptyWal(sqlite);
+}
+
+/** The `-wal` file holds copies of recent writes. Moves them into the main file and empties it. */
+export function emptyWal(sqlite: Database.Database): void {
+  const [{ busy }] = sqlite.pragma('wal_checkpoint(TRUNCATE)') as Array<{ busy: number }>;
+  if (busy !== 0) throw new Error('database is locked');
 }
 
 export function pruneRingBuffer(

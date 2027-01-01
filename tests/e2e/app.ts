@@ -25,8 +25,10 @@ export interface HookPulseApp {
   page: Page;
   sinkUrl: string;
   wsUrl: string;
+  /** Folder that holds the throwaway database */
+  userData: string;
   /** Closes the app and opens it again on the same database. */
-  restart: () => Promise<void>;
+  restart: (options?: { whileClosed?: () => void }) => Promise<void>;
 }
 
 /**
@@ -71,8 +73,10 @@ export const test = base.extend<{ app: HookPulseApp }>({
       ...(await launch()),
       sinkUrl: `http://127.0.0.1:${proxyPort}`,
       wsUrl: `ws://127.0.0.1:${wsPort}`,
-      restart: async () => {
+      userData,
+      restart: async ({ whileClosed } = {}) => {
         await app.electron.close();
+        whileClosed?.();
         Object.assign(app, await launch());
       },
     };
