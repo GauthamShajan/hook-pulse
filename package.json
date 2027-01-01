@@ -4,6 +4,7 @@
   "description": "Desktop app that captures, inspects and replays webhooks on your own machine",
   "main": "./out/main/index.js",
   "author": "Gautham Shajan",
+  "license": "MIT",
   "homepage": "https://github.com/GauthamShajan/hook-pulse",
   "repository": {
     "type": "git",
