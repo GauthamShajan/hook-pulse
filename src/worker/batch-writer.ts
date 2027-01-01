@@ -49,9 +49,10 @@ export class BatchWriter {
     this.db = options.db;
     this.flushIntervalMs = options.flushIntervalMs ?? 100;
     this.highWaterMark = options.highWaterMark ?? 250;
-    this.pruneIntervalMs = options.pruneIntervalMs ?? 5_000;
+    // Nothing else runs during a prune, webhook answers included, so prune little and often
+    this.pruneIntervalMs = options.pruneIntervalMs ?? 250;
     this.maxRetentionEvents = options.maxRetentionEvents ?? 50_000;
-    this.pruneBatchSize = options.pruneBatchSize ?? 1_000;
+    this.pruneBatchSize = options.pruneBatchSize ?? 50;
     this.onBatchCommitted = options.onBatchCommitted;
     this.onRetentionPruned = options.onRetentionPruned;
   }

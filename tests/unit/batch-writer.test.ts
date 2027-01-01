@@ -103,4 +103,22 @@ describe('BatchWriter', () => {
       [2, 10],
     ]);
   });
+
+  it('prunes a little at a time, so that answers to new webhooks do not wait long', () => {
+    const deletedCounts: number[] = [];
+    const writer = new BatchWriter({
+      db: handle.db,
+      maxRetentionEvents: 10,
+      onRetentionPruned: (deletedCount) => deletedCounts.push(deletedCount),
+    });
+    for (let i = 0; i < 1_210; i++) writer.enqueue(makeCapture());
+    writer.flush();
+    writer.start();
+
+    vi.advanceTimersByTime(5_000);
+    expect(Math.max(...deletedCounts)).toBeLessThanOrEqual(50);
+    // Still fast enough for 12,000 webhooks a minute
+    expect(countRows(capturedEvents)).toBe(210);
+    writer.stop();
+  });
 });
