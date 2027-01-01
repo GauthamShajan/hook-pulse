@@ -21,7 +21,8 @@ function createWindow(): void {
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#0f2029' : '#f1f6f6',
     show: false,
     autoHideMenuBar: true,
-    ...(process.platform === 'linux' ? { icon } : {}),
+    // The installed Windows and macOS apps use the icon from the build folder
+    ...(process.platform === 'linux' || !app.isPackaged ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false,
